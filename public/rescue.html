@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Pilot</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, system-ui, sans-serif; background: #0a0a0a; color: #e0e0e0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; -webkit-text-size-adjust: 100%; }
+
+    .bar { padding: 8px 12px; border-bottom: 1px solid #1a1a1a; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+    .bar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .bar-left h1 { font-size: 14px; font-weight: 600; color: #fff; flex-shrink: 0; }
+    .context { font-size: 12px; color: #f0c040; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #f44; animation: pulse 1.5s infinite; flex-shrink: 0; }
+    .live-dot.connected { background: #4f4; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .fps { font-size: 10px; color: #555; font-variant-numeric: tabular-nums; }
+    .timer { font-size: 11px; color: #666; font-variant-numeric: tabular-nums; }
+
+    .nav-bar { padding: 5px 10px; border-bottom: 1px solid #1a1a1a; display: flex; gap: 6px; flex-shrink: 0; }
+    .nav-bar input { flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid #222; background: #0d0d0d; color: #bbb; font-size: 12px; font-family: monospace; outline: none; }
+    .nav-bar input:focus { border-color: #444; color: #fff; }
+    .btn-go { background: #1a1a1a; color: #777; font-size: 12px; padding: 6px 12px; border-radius: 6px; font-weight: 600; }
+    .btn-go:hover { background: #252525; color: #aaa; }
+
+    .screen-area { flex: 1; display: flex; justify-content: center; align-items: center; background: #000; overflow: hidden; min-height: 0; touch-action: none; }
+    .screen-container { position: relative; max-width: 100%; max-height: 100%; }
+    #screen { display: block; max-width: 100vw; max-height: calc(100vh - 172px); max-height: calc(100dvh - 172px); border-radius: 0; }
+    #overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+    #loader { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.85); padding: 6px 16px; border-radius: 16px; font-size: 12px; color: #888; }
+    .drag-hint { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,0.7); color: #f0c040; padding: 4px 10px; border-radius: 10px; font-size: 11px; display: none; }
+    .mode-badge { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.7); color: #8af; padding: 4px 10px; border-radius: 10px; font-size: 11px; display: none; }
+    .toast { position: fixed; bottom: 120px; left: 50%; transform: translateX(-50%); padding: 8px 20px; border-radius: 8px; font-size: 13px; display: none; z-index: 10; transition: opacity 0.3s; }
+    .toast.error { background: #d32f2f; color: #fff; }
+    .toast.info { background: #333; color: #fff; }
+
+    .controls { padding: 6px 10px; display: flex; gap: 6px; align-items: center; border-top: 1px solid #1a1a1a; flex-shrink: 0; }
+    .controls input { padding: 9px 12px; border-radius: 8px; border: 1px solid #2a2a2a; background: #111; color: #fff; font-size: 16px; flex: 1; min-width: 0; outline: none; }
+    .controls input:focus { border-color: #555; }
+    button { padding: 9px 14px; border-radius: 8px; border: none; cursor: pointer; font-weight: 600; font-size: 13px; transition: all 0.15s; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+    button:active { transform: scale(0.95); opacity: 0.8; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-send { background: #222; color: #aaa; }
+    .actions { padding: 6px 10px; display: flex; gap: 6px; align-items: center; border-top: 1px solid #111; flex-shrink: 0; }
+    .btn-drag { background: #222; color: #aaa; font-size: 12px; padding: 7px 12px; }
+    .btn-drag.active { background: #335; color: #8af; }
+    .btn-cant { background: #222; color: #777; padding: 7px 12px; font-size: 12px; }
+    .btn-done { background: #28a745; color: #fff; padding: 9px 20px; margin-left: auto; }
+    .cant-panel { display: none; padding: 6px 10px; border-top: 1px solid #111; flex-shrink: 0; gap: 6px; align-items: center; }
+    .cant-panel.open { display: flex; }
+    .cant-panel input { flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid #2a2a2a; background: #111; color: #fff; font-size: 13px; outline: none; }
+    .cant-panel input:focus { border-color: #555; }
+    .btn-cant-confirm { background: #d32f2f; color: #fff; padding: 8px 14px; font-size: 12px; }
+
+    .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100vh; height: 100dvh; gap: 12px; }
+    .end-screen .icon { font-size: 48px; }
+    .end-screen .msg { font-size: 18px; color: #fff; }
+    .end-screen .sub { font-size: 13px; color: #666; }
+
+    @media (min-width: 768px) {
+      .bar { padding: 12px 20px; }
+      #screen { max-width: 90vw; max-height: calc(100vh - 182px); border-radius: 4px; }
+      .controls input { font-size: 13px; max-width: 300px; }
+      .toast { bottom: 140px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="bar">
+      <div class="bar-left">
+        <div class="live-dot" id="liveDot"></div>
+        <h1>Pilot</h1>
+        <span class="context" id="contextText"></span>
+      </div>
+      <div style="display:flex;gap:12px;align-items:center">
+        <span class="fps" id="fps"></span>
+        <span class="timer" id="timer">0:00</span>
+      </div>
+    </div>
+
+    <div class="nav-bar">
+      <input type="text" id="navInput" placeholder="Navigate to URL..." onkeydown="handleNavKey(event)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button class="btn-go" onclick="navigateTo()">Go</button>
+    </div>
+
+    <div class="screen-area" id="screenArea" tabindex="0">
+      <div class="screen-container">
+        <img id="screen">
+        <canvas id="overlay"></canvas>
+        <div id="loader">connecting...</div>
+        <div class="drag-hint" id="dragHint">dragging...</div>
+        <div class="mode-badge" id="modeBadge">drag mode</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <input type="text" id="typeInput" placeholder="Type here..." onkeydown="handleInputKey(event)" autocomplete="off" autocorrect="off" autocapitalize="off">
+      <button class="btn-send" onclick="sendType()">Send</button>
+    </div>
+    <div class="actions">
+      <button class="btn-drag" id="dragBtn" onclick="toggleDragMode()">Drag</button>
+      <button class="btn-cant" id="cantBtn" onclick="openCantPanel()">Can't solve</button>
+      <button class="btn-done" id="doneBtn" onclick="done()">Done</button>
+    </div>
+    <div class="cant-panel" id="cantPanel">
+      <input type="text" id="cantReason" placeholder="Reason (e.g. credentials needed, broken page...)" onkeydown="if(event.key==='Enter')cantSolve();if(event.key==='Escape')closeCantPanel()">
+      <button class="btn-cant-confirm" onclick="cantSolve()">Confirm</button>
+      <button class="btn-secondary" onclick="closeCantPanel()" style="background:#1a1a1a;color:#666;font-size:12px;padding:8px 12px">Cancel</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <div class="end-screen" id="endScreen">
+    <div class="icon" id="endIcon"></div>
+    <div class="msg" id="endMsg"></div>
+    <div class="sub" id="endSub"></div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const SESSION_ID = params.get('session');
+    const TOKEN = params.get('token');
+    const WS_BASE = window.location.protocol === 'https:' ? 'wss://' + window.location.host : 'ws://' + window.location.host;
+    const CONTEXT = decodeURIComponent(params.get('context') || '');
+
+    const API = '/sessions/' + SESSION_ID;
+    const AUTH = { 'Authorization': 'Bearer ' + TOKEN };
+    let viewport = null; // page's CSS viewport, reported by the server
+    const WS_URL = WS_BASE + '/ws?session=' + SESSION_ID + '&token=' + TOKEN;
+
+    if (CONTEXT) document.getElementById('contextText').textContent = CONTEXT;
+
+    const startTime = Date.now();
+    let busy = false;
+    let scrollBusy = false;
+    let ended = false;
+    let dragMode = false;
+
+    const img = document.getElementById('screen');
+    const overlay = document.getElementById('overlay');
+    const ctx = overlay.getContext('2d');
+    const screenArea = document.getElementById('screenArea');
+
+    // --- Timer ---
+    setInterval(() => {
+      if (ended) return;
+      const s = Math.floor((Date.now() - startTime) / 1000);
+      document.getElementById('timer').textContent = Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+    }, 1000);
+
+    // --- Toast ---
+    let toastTimer;
+    function showToast(msg, type, duration) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast ' + (type || 'error');
+      el.style.display = 'block';
+      el.style.opacity = '1';
+      clearTimeout(toastTimer);
+      if (duration) toastTimer = setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.style.display = 'none', 300);
+      }, duration);
+    }
+
+    // --- End screen ---
+    function showEnd(icon, msg, sub) {
+      ended = true;
+      document.getElementById('app').style.display = 'none';
+      document.getElementById('toast').style.display = 'none';
+      const el = document.getElementById('endScreen');
+      el.style.display = 'flex';
+      document.getElementById('endIcon').textContent = icon;
+      document.getElementById('endMsg').textContent = msg;
+      document.getElementById('endSub').textContent = sub;
+    }
+
+    // --- FPS ---
+    let frameCount = 0;
+    let lastFpsUpdate = Date.now();
+    function updateFps() {
+      frameCount++;
+      const now = Date.now();
+      if (now - lastFpsUpdate >= 1000) {
+        document.getElementById('fps').textContent = frameCount + ' fps';
+        frameCount = 0;
+        lastFpsUpdate = now;
+      }
+    }
+
+    // --- Heartbeat ---
+    let heartbeatFails = 0;
+    async function heartbeat() {
+      if (ended) return;
+      try {
+        const res = await fetch(API, { headers: AUTH });
+        if (res.status === 404) { showEnd('\u2715', 'Rescue cancelled', 'Session closed.'); return; }
+        const data = await res.json();
+        if (data.viewport) viewport = data.viewport;
+        if (data.status === 'DEAD') { showEnd('\u26A0', 'Agent disconnected', 'Browser is no longer available.'); return; }
+        if (data.status === 'RUNNING') { showEnd('\u2713', 'Solved', 'Agent has already continued.'); return; }
+        if (data.status === 'UNSOLVABLE') { showEnd('\u2715', 'Marked unsolvable', 'The agent has been told.'); return; }
+        heartbeatFails = 0;
+      } catch {
+        heartbeatFails++;
+        if (heartbeatFails >= 5) showEnd('\u26A0', 'Connection lost', 'Cannot reach Pilot server.');
+      }
+    }
+    heartbeat();
+    setInterval(heartbeat, 3000);
+
+    // --- Streaming with fallback ---
+    let wsAttempts = 0;
+    let usePolling = false;
+    let pollInterval;
+    let ws;
+
+    function connectStream() {
+      if (ended || usePolling) return;
+      ws = new WebSocket(WS_URL);
+      ws.onopen = () => {
+        wsAttempts = 0;
+        document.getElementById('liveDot').classList.add('connected');
+        document.getElementById('loader').style.display = 'none';
+      };
+      ws.onmessage = (e) => {
+        if (e.data === '__DEAD__') { showEnd('\u26A0', 'Agent disconnected', 'Browser is no longer available.'); return; }
+        img.src = 'data:image/jpeg;base64,' + e.data;
+        updateFps();
+      };
+      ws.onclose = () => {
+        if (ended) return;
+        document.getElementById('liveDot').classList.remove('connected');
+        wsAttempts++;
+        if (wsAttempts >= 3) { usePolling = true; startPolling(); }
+        else setTimeout(connectStream, 1000);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    function startPolling() {
+      document.getElementById('loader').style.display = 'none';
+      document.getElementById('fps').textContent = 'polling';
+      document.getElementById('liveDot').classList.add('connected');
+      pollInterval = setInterval(async () => {
+        if (busy || ended) return;
+        try {
+          const res = await fetch(API + '/screenshot', { headers: AUTH });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.screenshot) img.src = 'data:image/jpeg;base64,' + data.screenshot;
+        } catch {}
+      }, 150);
+    }
+
+    connectStream();
+
+    // --- Coordinate mapping ---
+    function toPage(e) {
+      const rect = overlay.getBoundingClientRect();
+      // Map onto the page's real CSS viewport; the stream image may be scaled down.
+      const w = (viewport && viewport.width) || img.naturalWidth;
+      const h = (viewport && viewport.height) || img.naturalHeight;
+      const scaleX = w / rect.width;
+      const scaleY = h / rect.height;
+      return { x: Math.round((e.clientX - rect.left) * scaleX), y: Math.round((e.clientY - rect.top) * scaleY) };
+    }
+
+    function toOverlay(e) {
+      const rect = overlay.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    }
+
+    function syncOverlay() {
+      overlay.width = img.clientWidth;
+      overlay.height = img.clientHeight;
+      overlay.style.width = img.clientWidth + 'px';
+      overlay.style.height = img.clientHeight + 'px';
+    }
+    img.onload = syncOverlay;
+    window.addEventListener('resize', syncOverlay);
+
+    // --- Click flash ---
+    function flashClick(cx, cy) {
+      const r = 14;
+      let opacity = 0.9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(90,200,250,' + opacity + ')';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const fade = setInterval(() => {
+        ctx.clearRect(cx - r - 3, cy - r - 3, (r + 3) * 2, (r + 3) * 2);
+        opacity -= 0.18;
+        if (opacity <= 0) { clearInterval(fade); return; }
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(90,200,250,' + opacity + ')';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }, 40);
+    }
+
+    // --- Keyboard forwarding (desktop) ---
+    const FORWARD_KEYS = new Set(['Tab','Enter','Escape','Backspace','Delete','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown','Space']);
+    screenArea.addEventListener('keydown', (e) => {
+      if (ended || e.target.tagName === 'INPUT') return;
+      if (FORWARD_KEYS.has(e.key)) { e.preventDefault(); postAction({ action: 'key', key: e.key }); showToast(e.key, 'info', 800); }
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { e.preventDefault(); postAction({ action: 'type_focused', text: e.key }); }
+    });
+
+    overlay.addEventListener('mousedown', () => screenArea.focus());
+    function handleInputKey(e) { if (e.key === 'Enter') sendType(); }
+    function handleNavKey(e) { if (e.key === 'Enter') navigateTo(); }
+
+    // --- Mouse: click, drag, wheel (desktop) ---
+    let dragStart = null;
+    let dragging = false;
+    const DRAG_THRESHOLD = 6;
+
+    function drawDragLine(sx, sy, ex, ey, dotSize) {
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      ctx.beginPath(); ctx.arc(sx, sy, dotSize, 0, Math.PI*2); ctx.fillStyle='rgba(90,200,250,0.5)'; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey); ctx.strokeStyle='rgba(90,200,250,0.6)'; ctx.lineWidth=dotSize/3; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(ex, ey, dotSize, 0, Math.PI*2); ctx.fillStyle='rgba(250,200,90,0.5)'; ctx.fill();
+    }
+
+    overlay.addEventListener('mousedown', (e) => { e.preventDefault(); screenArea.focus(); dragStart = { cx: e.clientX, cy: e.clientY, page: toPage(e) }; dragging = false; });
+    overlay.addEventListener('mousemove', (e) => {
+      if (!dragStart) return;
+      if (Math.abs(e.clientX - dragStart.cx) + Math.abs(e.clientY - dragStart.cy) > DRAG_THRESHOLD) {
+        dragging = true; document.getElementById('dragHint').style.display = 'block';
+        const rect = overlay.getBoundingClientRect();
+        drawDragLine(dragStart.cx - rect.left, dragStart.cy - rect.top, e.clientX - rect.left, e.clientY - rect.top, 6);
+      }
+    });
+    overlay.addEventListener('mouseup', (e) => {
+      if (!dragStart) return;
+      const end = toPage(e);
+      const oc = toOverlay(e);
+      if (dragging) {
+        document.getElementById('dragHint').style.display = 'none';
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        postAction({ action: 'drag', x: dragStart.page.x, y: dragStart.page.y, toX: end.x, toY: end.y });
+      } else {
+        flashClick(oc.x, oc.y);
+        const mods = [];
+        if (e.ctrlKey || e.metaKey) mods.push('Control');
+        if (e.shiftKey) mods.push('Shift');
+        const body = { action: 'click_coords', x: dragStart.page.x, y: dragStart.page.y };
+        if (mods.length) body.modifiers = mods;
+        postAction(body);
+      }
+      dragStart = null; dragging = false;
+    });
+    overlay.addEventListener('mouseleave', () => { if (dragStart && !dragging) dragStart = null; });
+
+    overlay.addEventListener('wheel', (e) => {
+      e.preventDefault(); if (busy || ended) return;
+      const coords = toPage(e);
+      postAction({ action: 'scroll', x: coords.x, y: coords.y, deltaX: e.deltaX, deltaY: e.deltaY });
+    }, { passive: false });
+
+    // --- Touch (mobile): tap=click, swipe=scroll, drag mode=drag ---
+    let touchStart = null;
+    let touchMoved = false;
+    let lastTouchX = 0;
+    let lastTouchY = 0;
+
+    overlay.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      const t = e.touches[0];
+      touchStart = { cx: t.clientX, cy: t.clientY, page: toPage(t), time: Date.now() };
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+      touchMoved = false;
+    }, { passive: false });
+
+    overlay.addEventListener('touchmove', (e) => {
+      if (!touchStart) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      const dx = Math.abs(t.clientX - touchStart.cx);
+      const dy = Math.abs(t.clientY - touchStart.cy);
+
+      if (dx + dy > DRAG_THRESHOLD) {
+        touchMoved = true;
+        if (dragMode) {
+          document.getElementById('dragHint').style.display = 'block';
+          const rect = overlay.getBoundingClientRect();
+          drawDragLine(touchStart.cx - rect.left, touchStart.cy - rect.top, t.clientX - rect.left, t.clientY - rect.top, 8);
+        } else {
+          const scrollDx = (lastTouchX - t.clientX) * 2;
+          const scrollDy = (lastTouchY - t.clientY) * 2;
+          const coords = toPage(t);
+          if (!scrollBusy) {
+            scrollBusy = true;
+            postScroll({ action: 'scroll', x: coords.x, y: coords.y, deltaX: scrollDx, deltaY: scrollDy });
+          }
+          lastTouchX = t.clientX;
+          lastTouchY = t.clientY;
+        }
+      }
+    }, { passive: false });
+
+    overlay.addEventListener('touchend', (e) => {
+      if (!touchStart) return;
+      const t = e.changedTouches[0];
+      if (!touchMoved) {
+        const rect = overlay.getBoundingClientRect();
+        flashClick(t.clientX - rect.left, t.clientY - rect.top);
+        postAction({ action: 'click_coords', x: touchStart.page.x, y: touchStart.page.y });
+      } else if (dragMode) {
+        const end = toPage(t);
+        document.getElementById('dragHint').style.display = 'none';
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        postAction({ action: 'drag', x: touchStart.page.x, y: touchStart.page.y, toX: end.x, toY: end.y });
+      }
+      touchStart = null;
+      touchMoved = false;
+    });
+
+    // --- Actions ---
+    async function postAction(body) {
+      if (busy || ended) return;
+      busy = true;
+      overlay.style.cursor = 'wait';
+      const releaseTimeout = setTimeout(() => { busy = false; overlay.style.cursor = 'crosshair'; }, 10000);
+      try {
+        const res = await fetch(API + '/act', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+          body: JSON.stringify(body),
+        });
+        if (res.status === 404 || res.status === 409) {
+          showEnd('\u2715', 'Rescue ended', 'This session is no longer active.');
+        } else if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.viewport) viewport = data.viewport;
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || err.error || 'Action failed', 'error', 3000);
+        }
+      } catch { showToast('Network error', 'error', 3000); }
+      clearTimeout(releaseTimeout);
+      busy = false;
+      overlay.style.cursor = 'crosshair';
+    }
+
+    // Separate scroll sender - doesn't block other actions, throttled
+    async function postScroll(body) {
+      try {
+        await fetch(API + '/act', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+          body: JSON.stringify(body),
+        });
+      } catch {}
+      scrollBusy = false;
+    }
+
+    function toggleDragMode() {
+      dragMode = !dragMode;
+      document.getElementById('dragBtn').classList.toggle('active', dragMode);
+      document.getElementById('modeBadge').style.display = dragMode ? 'block' : 'none';
+    }
+
+    function sendType() {
+      const input = document.getElementById('typeInput');
+      if (!input.value) return;
+      postAction({ action: 'type_focused', text: input.value });
+      input.value = '';
+    }
+
+    async function navigateTo() {
+      const input = document.getElementById('navInput');
+      let url = input.value.trim();
+      if (!url) return;
+      if (!url.match(/^https?:\/\//)) url = 'https://' + url;
+      input.value = url;
+      input.blur();
+      await postAction({ action: 'navigate', url });
+    }
+
+    async function done() {
+      if (ended) return;
+      const btn = document.getElementById('doneBtn');
+      btn.disabled = true;
+      btn.textContent = '...';
+      try {
+        if (ws) ws.close();
+        if (pollInterval) clearInterval(pollInterval);
+        const res = await fetch(API + '/resume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+          body: JSON.stringify({ solved: true }),
+        });
+        if (!res.ok) throw new Error(res.status);
+        const elapsed = Math.floor((Date.now() - startTime) / 1000);
+        showEnd('\u2713', 'Solved', 'Took ' + elapsed + 's. The agent is continuing.');
+      } catch {
+        btn.disabled = false;
+        btn.textContent = 'Done';
+        showToast('Failed to submit. Try again.', 'error', 4000);
+      }
+    }
+
+    function openCantPanel() {
+      if (ended) return;
+      document.getElementById('cantPanel').classList.add('open');
+      document.getElementById('cantReason').focus();
+    }
+
+    function closeCantPanel() {
+      document.getElementById('cantPanel').classList.remove('open');
+      document.getElementById('cantReason').value = '';
+    }
+
+    async function cantSolve() {
+      if (ended) return;
+      const reason = document.getElementById('cantReason').value.trim();
+      const btn = document.getElementById('cantBtn');
+      const confirmBtn = document.querySelector('.btn-cant-confirm');
+      btn.disabled = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = '...';
+      try {
+        if (ws) ws.close();
+        if (pollInterval) clearInterval(pollInterval);
+        const body = { solved: false };
+        if (reason) body.message = reason;
+        const res = await fetch(API + '/resume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(res.status);
+        const sub = reason ? 'Sent to the agent: \u201c' + reason + '\u201d' : 'The agent will handle it.';
+        showEnd('\u2715', 'Marked unsolvable', sub);
+      } catch {
+        btn.disabled = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Confirm';
+        showToast('Failed to submit. Try again.', 'error', 4000);
+      }
+    }
+  </script>
+</body>
+</html>

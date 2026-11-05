@@ -1,38 +1,30 @@
 """
-Pilot plugin for Browser Use — human rescue for AI browser agents.
+Pilot plugin for Browser Use: lets the agent ask a human for help.
 
-Registers a `request_human_help` tool that the LLM agent calls when stuck.
-Generates a rescue link, blocks until a human solves the problem via Pilot's
-live browser stream, then returns control to the agent.
+Registers a `request_human_help` action. When the LLM calls it, Pilot attaches to the
+agent's browser, sends a rescue link (console, webhook, Telegram, or your own callback),
+and waits. A person opens the link, sees the live page, fixes whatever is blocking
+(login, 2FA, CAPTCHA, a confusing dialog), and clicks Done. The agent then continues
+in the same browser, and the result tells it what happened.
 
-Usage (self-hosted, free):
-    from browser_use import Agent, Browser
-    from pilot_plugin import create_pilot_tools
-
-    tools = create_pilot_tools()  # defaults to http://localhost:3001
+    from browser_use import Agent, ChatOpenAI
+    from browser_use_plugin import create_pilot_tools
 
     agent = Agent(
-        task="Log into LinkedIn and find recent posts",
-        llm=my_llm,
-        browser=Browser(),
-        tools=tools,
+        task="...",
+        llm=ChatOpenAI(model="gpt-4.1"),
+        tools=create_pilot_tools("http://localhost:3001"),
     )
-    result = await agent.run()
+    await agent.run()
 
-Usage (hosted API):
-    tools = create_pilot_tools(
-        pilot_url="https://api.getpilot.dev",
-        api_key="pk_live_...",
-    )
-
-When the agent hits a CAPTCHA, login wall, 2FA, or anything it can't handle,
-it calls request_human_help. A rescue URL is generated. A human opens it,
-solves the problem, clicks Done. The agent continues automatically.
+The Pilot server must be able to reach the browser's CDP endpoint, so run it on the same
+machine as a local browser, or point the agent at a cloud browser with a public wss:// URL.
 """
 
 import asyncio
 import logging
-from typing import Optional
+import time
+from typing import Callable, Optional
 
 import httpx
 from browser_use import ActionResult, BrowserSession, Tools
@@ -45,25 +37,25 @@ def create_pilot_tools(
     api_key: Optional[str] = None,
     timeout: int = 600,
     poll_interval: float = 1.0,
-    on_rescue_url: Optional[callable] = None,
+    on_rescue_url: Optional[Callable] = None,
+    tools: Optional[Tools] = None,
 ) -> Tools:
     """
     Create Browser Use tools that integrate with a Pilot server.
 
     Args:
-        pilot_url: Base URL of the Pilot server.
-                   Self-hosted: "http://localhost:3001" (default, free)
-                   Hosted:      "https://api.getpilot.dev" (paid, public URLs + notifications)
-        api_key:   API key for hosted Pilot. Not needed for self-hosted.
-        timeout:   Max seconds to wait for human (default 600 = 10 min)
-        poll_interval: Seconds between status polls (default 1.0)
-        on_rescue_url: Optional callback(url, reason) for custom notifications.
-                       Can be sync or async. Called with the rescue URL when generated.
+        pilot_url: Base URL of the Pilot server (default http://localhost:3001).
+        api_key: Sent as X-API-Key. Only needed if the server sets PILOT_API_KEY.
+        timeout: Max seconds to wait for the human (default 600, the lifetime of a rescue link).
+        poll_interval: Seconds between status polls (default 1.0).
+        on_rescue_url: Optional callback(url, reason), sync or async, called with the rescue
+                       link so you can send it anywhere yourself.
+        tools: An existing Tools instance to add the action to. A new one is created if omitted.
 
     Returns:
-        Tools instance to pass to Agent(tools=...)
+        The Tools instance, to pass as Agent(tools=...).
     """
-    tools = Tools()
+    tools = tools if tools is not None else Tools()
 
     def _headers():
         h = {"Content-Type": "application/json"}
@@ -86,49 +78,35 @@ def create_pilot_tools(
 
         try:
             cdp_url = _get_cdp_endpoint(browser_session)
+            if not cdp_url:
+                return ActionResult(
+                    extracted_content=(
+                        "Cannot request human help: the browser session has no CDP endpoint "
+                        "that Pilot can attach to."
+                    ),
+                    success=False,
+                    include_in_memory=True,
+                )
+
             current_url = await browser_session.get_current_page_url()
 
             async with httpx.AsyncClient(timeout=30) as client:
-                # 1. Create Pilot session
-                create_body = {"context": reason}
-                if cdp_url:
-                    create_body["cdp_url"] = cdp_url
-                    create_body["target_url"] = current_url
-                else:
-                    logger.warning("No CDP endpoint — Pilot will use a local browser (degraded mode)")
-                    create_body["headless"] = True
-
+                # One call: the server attaches to the browser, starts streaming,
+                # creates the rescue link and sends notifications.
                 resp = await client.post(
                     f"{pilot_url}/sessions",
-                    json=create_body,
-                    headers=_headers(),
-                )
-                resp.raise_for_status()
-                session_id = resp.json()["session_id"]
-
-                # If no CDP, navigate Pilot's browser to the same URL
-                if not cdp_url and current_url:
-                    await client.post(
-                        f"{pilot_url}/sessions/{session_id}/act",
-                        json={"action": "navigate", "url": current_url},
-                        headers=_headers(),
-                    )
-
-                # 2. Get rescue link
-                resp = await client.post(
-                    f"{pilot_url}/sessions/{session_id}/rescue",
-                    json={"context": reason},
+                    json={"cdp_url": cdp_url, "target_url": current_url, "context": reason},
                     headers=_headers(),
                 )
                 resp.raise_for_status()
                 data = resp.json()
+                session_id = data["session_id"]
                 pilot_rescue_url = data["pilot_url"]
-                rescue_token = data.get("token")
 
-                print(f"\n  Pilot: agent needs help — \"{reason}\"")
+                print(f"\n  Pilot: needs a human: \"{reason}\"")
                 print(f"  {pilot_rescue_url}\n")
 
-                # 3. Notify via callback
+                # Notify via callback if provided
                 if on_rescue_url:
                     try:
                         result = on_rescue_url(pilot_rescue_url, reason)
@@ -137,11 +115,11 @@ def create_pilot_tools(
                     except Exception:
                         pass
 
-                # 4. Poll until human resolves or timeout
-                deadline = asyncio.get_event_loop().time() + timeout
+                # Poll until human resolves or timeout
+                deadline = time.monotonic() + timeout
                 consecutive_errors = 0
 
-                while asyncio.get_event_loop().time() < deadline:
+                while time.monotonic() < deadline:
                     await asyncio.sleep(poll_interval)
 
                     try:
@@ -167,6 +145,18 @@ def create_pilot_tools(
                                     f"The page may have changed. Take a screenshot to see "
                                     f"the current state and continue with your task."
                                 ),
+                                include_in_memory=True,
+                            )
+
+                        if status_data["status"] == "UNSOLVABLE":
+                            await _cleanup(client, pilot_url, session_id, _headers())
+                            return ActionResult(
+                                extracted_content=(
+                                    f"The human could not solve: \"{reason}\". "
+                                    + (f"Their note: {status_data['message']}. " if status_data.get("message") else "")
+                                    + "Try a different approach or stop."
+                                ),
+                                success=False,
                                 include_in_memory=True,
                             )
 

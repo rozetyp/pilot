@@ -1,281 +1,213 @@
 # Pilot
 
-Human rescue for AI browser agents. When your agent gets stuck — CAPTCHA, login, 2FA, unexpected modal — one function call gets a human to solve it.
-
-![Agent hits CAPTCHA → Pilot rescue → human solves → agent continues](demo-screenshot.png)
-
-**[Interactive demo](https://rozetyp.github.io/pilot/demo.html)** — see the full flow animated
-
-```python
-# Browser Use
-from browser_use_plugin import create_pilot_tools
-
-tools = create_pilot_tools()
-agent = Agent(task="...", llm=llm, tools=tools)
-await agent.run()
-# Agent hits a CAPTCHA → Pilot generates a rescue URL → human solves it → agent continues
-```
+**When your browser automation gets stuck, send a link to a human.** They see the live page, click and type to fix it, press Done, and your script carries on in the same browser with everything they did still in place.
 
 ```js
-// Puppeteer
-const pilot = require('./sdk')('http://localhost:3001');
-await pilot.rescue(page, 'Solve the CAPTCHA');
-// blocks until human solves it — page is ready, continue
+const result = await pilot.rescue(page, "Log in with the ops account and approve the 2FA prompt");
+if (result.solved) {
+  // same page, now logged in
+}
 ```
+
+![The rescue page: a live view of the agent's browser with the task at the top, an input bar, and Done / Can't solve buttons](demo-screenshot.png)
+
+[Animated walkthrough](https://rozetyp.github.io/pilot/demo.html) of the whole flow.
+
+It's for the moments only a person can handle: a login that needs real credentials, an SMS or authenticator code, a CAPTCHA your solver can't do, a consent wall, a page layout your agent has never seen. Pilot works with Puppeteer, Playwright and [Browser Use](https://github.com/browser-use/browser-use), with a local Chrome or a cloud browser, and the link can go to the console, Slack, Discord, Telegram or your own code.
+
+## Try it in a minute
+
+```bash
+git clone https://github.com/rozetyp/pilot && cd pilot
+npm install
+npm run demo
+```
+
+The demo starts a Pilot server, opens a test page in a headless Chrome, and prints a rescue link. Open it, do what it asks, press **Done**, and the script prints what it now sees on the page.
+
+Needs Node 18+ and Google Chrome. If you don't have Chrome, run `npx puppeteer browsers install chrome` first (npm 11 skips that download by default).
 
 ## How it works
 
-1. Agent calls `rescue()` (or the LLM calls `request_human_help`)
-2. Pilot connects to the agent's browser via CDP
-3. A rescue URL is generated — human opens it in their browser
-4. Human sees a **live video stream** of the page, can click, type, scroll, drag
-5. Human clicks **Done** — agent unblocks and continues
-
-The agent's code doesn't change. The page state is preserved. The human solves whatever is blocking, and the agent picks up where it left off.
-
-## Why not just use a CAPTCHA solver?
-
-CAPTCHA solvers (2Captcha, CapSolver) only solve CAPTCHAs. Pilot handles **anything** a human can do in a browser:
-
-- CAPTCHAs (hCaptcha, reCAPTCHA, Cloudflare Turnstile)
-- Login with real credentials
-- Two-factor authentication / SMS codes
-- Cookie consent modals
-- Age verification gates
-- OAuth flows that break
-- "Select the right image" challenges
-- Unexpected UI changes the agent doesn't recognize
-- Anything else — if a human can see it and click it, Pilot handles it
-
-## Quick start
-
-### 1. Start the Pilot server
-
-```bash
-cd pilot
-npm install
-node server.js
-# Pilot v0.6 running on http://localhost:3001
+```
+your script                    Pilot server                        a person
+───────────                    ────────────                        ────────
+rescue(page, "...")  ──────▶  attaches to the browser over CDP
+                               starts a live screencast
+                               sends the link  ─────────────────▶  opens it, sees the page live
+                               relays clicks, keys, scroll, drag ◀─  fixes the problem
+waits (polls status)           marks it solved  ◀─────────────────   presses Done
+returns { solved: true } ◀───  detaches; your browser keeps running
 ```
 
-### 2a. Browser Use (Python)
+Pilot never launches or closes your browser. It attaches to the one you already have through the Chrome DevTools Protocol (CDP), so cookies, the logged-in session and the page state all stay where your script expects them.
 
-```bash
-pip install browser-use httpx
-# Copy browser_use_plugin.py into your project from this repo
-```
+The server must be able to reach the browser's CDP address. For a Chrome on your laptop, run the server on the same machine; for a cloud browser, use the `wss://` URL the provider gives you.
 
-```python
-import asyncio
-from browser_use import Agent, Browser
-from browser_use.llm import ChatOpenAI
-from browser_use_plugin import create_pilot_tools
+## Use it
 
-async def main():
-    tools = create_pilot_tools()  # connects to localhost:3001
-    llm = ChatOpenAI(model="gpt-4o")
+Start the server (`npm start`, port 3001), then copy `sdk.js` into your project or require it from this repo. It's a single file with no dependencies.
 
-    agent = Agent(
-        task="Go to https://example.com and do something that requires login",
-        llm=llm,
-        browser=Browser(),
-        tools=tools,
-    )
-    await agent.run()
+### Puppeteer
 
-asyncio.run(main())
-```
-
-The LLM agent will automatically call `request_human_help` when it encounters something it can't solve. A rescue URL prints to your terminal. Open it, solve the problem, click Done.
-
-### 2b. Puppeteer (Node.js)
+The SDK reads the CDP address from the page, so this is all you need, whether the browser is local (`puppeteer.launch`) or remote (`puppeteer.connect`).
 
 ```js
-const puppeteer = require('puppeteer');
-const pilot = require('./sdk')('http://localhost:3001');
+const pilot = require("./sdk")("http://localhost:3001");
 
-const browser = await puppeteer.launch({ headless: 'new' });
-const page = await browser.newPage();
-await page.goto('https://example.com/login');
-
-// Agent does its thing...
-// Hits a wall:
-const result = await pilot.rescue(page, 'Please log in');
-// Blocks here. Human opens rescue URL, logs in, clicks Done.
-
-if (result.solved) {
-    // Page is now logged in. Continue.
-    await page.goto('https://example.com/dashboard');
-}
-
-await browser.close();
+const result = await pilot.rescue(page, "Solve the CAPTCHA");
+if (!result.solved) console.log(result.error, result.message);
 ```
 
-## Rescue UI
+### Playwright
 
-When a human opens the rescue URL, they see:
-
-- **Live video stream** of the browser page (~10-15 fps via CDP screencast)
-- **Click anywhere** on the page — coordinates are relayed to the real browser
-- **Type** via text input or directly with keyboard (click the screen area first to focus)
-- **Scroll** with mouse wheel
-- **Drag** for slider CAPTCHAs (click and drag draws a line, released = smooth drag replay)
-- **Keyboard shortcuts** — Tab, Enter, Escape, arrow keys forwarded automatically
-- **Context message** — what the agent needs help with, shown in yellow at the top
-- **Timer** — how long the rescue has been open
-- **Done button** — hands control back to the agent
-
-## Browser compatibility
-
-| Browser runtime | Status | Notes |
-|---|---|---|
-| Puppeteer | Tested | Full CDP, streaming, auto-detected by SDK |
-| Playwright + Chromium | Tested | Launch with `--remote-debugging-port`, pass CDP URL |
-| Browser Use | Tested | Via plugin, auto-detects CDP from BrowserSession |
-| Browserless | Tested | Single-connection mode works. Lower fps due to network hops. |
-| Browserbase | Tested | Streaming works, supports multiple CDP connections. Lower fps when Pilot runs locally (network hops). |
-| Playwright + Firefox/WebKit | No | No CDP support |
-
-**Playwright note:** Playwright doesn't expose `wsEndpoint` on locally launched browsers. To use Pilot with standalone Playwright, launch with `--remote-debugging-port=9222` and fetch the CDP URL from `http://localhost:9222/json/version`.
-
-**Browserless note:** Browserless allows only one CDP connection at a time. If your agent is already connected via Puppeteer, Pilot's second connection will drop the first. Use Pilot as the sole CDP client, or have the agent disconnect before calling rescue.
-
-## SDK reference
-
-### Node.js — `sdk.js`
+Playwright doesn't expose the CDP address, so launch Chromium with a debugging port and pass it in. Full example: [examples/playwright.js](examples/playwright.js).
 
 ```js
-const pilot = require('./sdk')('http://localhost:3001');
-const result = await pilot.rescue(page, 'context message', {
-    timeout: 600_000,   // max wait (default 10min)
-    poll: 1000,         // poll interval ms (default 1s)
-    onRescueUrl: (url, context) => { /* notify Slack, etc */ },
-});
-// result.solved === true/false
-// result.error === 'timeout' | 'browser_died' | 'session_lost' | ...
+const browser = await chromium.launch({ args: ["--remote-debugging-port=9222"] });
+// ...
+const result = await pilot.rescue(page, "Log in", { cdpUrl: "http://127.0.0.1:9222" });
 ```
 
-### Python — `browser_use_plugin.py`
+The same `cdpUrl` option works for anything else that speaks CDP: a cloud browser's `wss://` URL, or a Chrome started by hand with `--remote-debugging-port`.
+
+### Browser Use (Python)
+
+[`browser_use_plugin.py`](browser_use_plugin.py) adds a `request_human_help` action that the agent calls by itself when it's stuck. The result tells the agent whether the human solved it, or their note if they couldn't. Tested with browser-use 0.13.
 
 ```python
+from browser_use import Agent, ChatOpenAI
 from browser_use_plugin import create_pilot_tools
 
-tools = create_pilot_tools(
-    pilot_url="http://localhost:3001",  # self-hosted (default)
-    # pilot_url="https://api.getpilot.dev",  # hosted
-    # api_key="pk_live_...",                  # for hosted
-    timeout=600,          # seconds
-    poll_interval=1.0,    # seconds
-    on_rescue_url=None,   # async callback(url, reason)
+agent = Agent(
+    task="...",
+    llm=ChatOpenAI(model="gpt-4.1-mini"),
+    tools=create_pilot_tools("http://localhost:3001"),
 )
-# Pass to: Agent(tools=tools)
 ```
 
-## API
+LLMs often try CAPTCHAs and logins themselves before asking. [examples/browser_use_agent.py](examples/browser_use_agent.py) shows a system-prompt line that makes the agent hand over straight away.
 
-All endpoints are on the Pilot server (`localhost:3001` by default).
+### Anything else
 
-| Method | Endpoint | Description |
+It's plain HTTP. Create a rescue, poll until it's no longer `PAUSED_NEEDS_HUMAN`, then release it:
+
+```bash
+curl -s localhost:3001/sessions -H 'Content-Type: application/json' \
+  -d '{"cdp_url": "http://127.0.0.1:9222", "context": "Accept the cookie banner"}'
+# {"session_id":"pilot_...","pilot_url":"http://localhost:3001/pilot/...","streaming":true,"expires_in":600}
+
+curl -s localhost:3001/sessions/pilot_...          # {"status":"PAUSED_NEEDS_HUMAN", ...} until the human finishes
+curl -s -X DELETE localhost:3001/sessions/pilot_...
+```
+
+## What rescue() returns
+
+```js
+{ solved: true, session_id, pilot_url }
+{ solved: false, error: "unsolvable", message: "need the SMS code" }   // the human pressed "Can't solve"
+```
+
+`error` is one of `unsolvable`, `timeout`, `browser_died`, `session_lost`, `server_unreachable`, `no_cdp_endpoint`, `session_create_failed` or `unexpected`. `rescue()` never throws.
+
+Options: `cdpUrl`, `timeout` (ms, default 10 minutes), `poll` (ms, default 1000), `onRescueUrl(url, context)` to send the link somewhere yourself, and `quiet` to stop it printing the link.
+
+## What the person can do
+
+The rescue page works on desktop and phone. It shows the page live, with the task at the top, and lets the person:
+
+- click, scroll, and Ctrl/Cmd/Shift-click
+- type straight into the page, or use the input bar (easier on a phone); Tab, Enter, Escape, Backspace, Delete, the arrow keys and paging keys are forwarded
+- drag, for slider CAPTCHAs (the movement is eased with jitter so it looks human)
+- go to a URL with the navigation bar
+- press **Done**, or **Can't solve** with a note that is passed back to your script
+
+## Getting the link to someone
+
+The link is always printed to the server log and, by the SDK, to your script's console. To send it further:
+
+| Where | How |
+|---|---|
+| Slack or Discord | Set `PILOT_WEBHOOK_URL` to an incoming-webhook URL. The JSON body has `text` (Slack) and `content` (Discord), plus `pilot_url`, `context` and `session_id` for your own receivers. |
+| Telegram | Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. |
+| Anything else | Pass `onRescueUrl` to `rescue()`, or `on_rescue_url` to the Browser Use plugin. |
+
+## Configuration
+
+All optional.
+
+| Variable | Default | What it does |
 |---|---|---|
-| `POST` | `/sessions` | Create session (CDP or local browser) |
-| `GET` | `/sessions/:id` | Get status (also heartbeat) |
-| `POST` | `/sessions/:id/act` | Execute action (click, type, scroll, etc.) |
-| `POST` | `/sessions/:id/rescue` | Generate rescue link, start streaming |
-| `POST` | `/sessions/:id/resume` | Human is done, unblock agent |
-| `GET` | `/sessions/:id/screenshot` | One-off screenshot (fallback) |
-| `DELETE` | `/sessions/:id` | Close session |
-| `GET` | `/health` | Server health check |
+| `PORT` | `3001` | Server port. |
+| `PUBLIC_URL` | `http://localhost:$PORT` | Base of the rescue links. Set it when the person opening the link isn't on the same machine. |
+| `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Set it whenever the server is reachable by anyone else. |
+| `PILOT_SECRET` | random per start | Signs rescue links. Set it so links survive a restart. |
+| `PILOT_WEBHOOK_URL` | none | Where to POST each rescue link (Slack, Discord, or your own endpoint). |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | none | Send each rescue link to a Telegram chat. |
 
-### Actions (`POST /sessions/:id/act`)
-
-| action | params | description |
-|---|---|---|
-| `click_coords` | `x, y` | Click at coordinates |
-| `click` | `selector` | Click CSS selector |
-| `type` | `selector, text` | Type into selector |
-| `type_focused` | `text` | Type into focused element |
-| `key` | `key` | Press key (Tab, Enter, Escape, etc.) |
-| `scroll` | `x, y, deltaX, deltaY` | Mouse wheel scroll |
-| `drag` | `x, y, toX, toY` | Smooth drag with eased movement |
-| `navigate` | `url` | Go to URL |
-| `screenshot` | — | Take screenshot |
+To open links from a phone or from another network, put the server behind HTTPS (any reverse proxy, or a tunnel such as `cloudflared` or `ngrok`) and set `PUBLIC_URL` to that address.
 
 ## Security
 
-- Rescue links are **HMAC-signed** with 10-minute expiry
-- During rescue, the **token gates all action endpoints** — you can't control the browser without the rescue token
-- Token is cleared on resume
-- Set `PILOT_SECRET` env var for token stability across server restarts
-- For production: run behind HTTPS reverse proxy
+- **Rescue links** are HMAC-signed and expire after 10 minutes. Whoever holds the link can control that browser tab until they press Done, so send it only to people you'd trust with the session.
+- **Sessions are private.** Only the API key (if you set one) and the holder of that session's link can see or touch a session; everyone else gets 404.
+- **After Done, nobody can drive the browser.** Input, screenshots and the live stream are refused once a rescue is resolved.
+- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. If the server is exposed, set `PILOT_API_KEY` so strangers can't make it connect anywhere.
 
-## Environment variables
+## Limitations
 
-| Variable | Default | Description |
+- Sessions live in memory: restarting the server ends any open rescue.
+- Pilot follows the tab that was open when `rescue()` was called. If the site opens a new tab, use the navigation bar instead.
+- Browserless allows one CDP client at a time. Pilot's connection can drop your script's, so on Browserless call `rescue()` and let it finish before using the page again.
+- A person driving an automated browser is still using that browser's fingerprint and IP, so the strictest bot checks may block them too.
+- The stream is a JPEG screencast, capped at 1280x800 and usually a few frames per second. It's fine for forms and CAPTCHAs, not for video.
+
+## Hosted version
+
+A hosted version of Pilot runs at [pilotapp.dev](https://pilotapp.dev). It's the same rescue mechanism with a different arrangement:
+
+| | This repo (self-hosted) | pilotapp.dev (hosted) |
 |---|---|---|
-| `PORT` | 3001 | Server port |
-| `PILOT_SECRET` | random | HMAC signing key for rescue tokens |
-| `PUBLIC_URL` | `http://localhost:$PORT` | Base URL for rescue links (set to public domain in production) |
+| Who solves the problem | You or your team | Pilot's operator |
+| Which browsers | Anything your server can reach, including Chrome on your laptop | Cloud browsers with a public CDP URL (Browserbase, Browserless and similar); it can't reach your localhost |
+| Where the link goes | Console, webhook, Telegram, or your own code | Pilot's operator; your script just waits |
+| Accounts and cost | None, free, MIT | API key; 10 free rescues, then $49 for 50, charged only when solved |
+| Who runs the server | You | Pilot |
 
-## Self-hosted vs hosted
+The SDK and the Browser Use plugin work with both: point them at `https://pilotapp.dev` and pass your API key.
 
-Pilot is fully self-hosted and free. A hosted version is planned for teams that need public rescue URLs (reachable from phone/tablet), Slack/Discord notifications, team routing, and a dashboard of pending rescues.
+## API reference
 
-The plugin will accept a `pilot_url` parameter to point at the hosted API when it's available.
+| Method | Path | Who can call | What it does |
+|---|---|---|---|
+| `POST` | `/sessions` | agent | Start a rescue: `{ cdp_url, context?, target_url?, viewport? }` returns `{ session_id, pilot_url, streaming, expires_in }` |
+| `GET` | `/sessions/:id` | agent or link holder | `{ status, context, message, viewport, actions, created_at, resolved_at }` |
+| `GET` | `/sessions/:id/screenshot` | agent, or link holder while open | One JPEG frame as base64 |
+| `POST` | `/sessions/:id/act` | link holder while open | One input action (below) |
+| `POST` | `/sessions/:id/resume` | link holder while open | Finish: `{ solved: true }` or `{ solved: false, message }` |
+| `DELETE` | `/sessions/:id` | agent or link holder | Release the session; the browser keeps running |
+| `GET` | `/pilot/:token` | anyone with the link | The rescue page |
+| `GET` | `/health` | anyone | `{ status, sessions, uptime }` |
 
-## Notifications (self-hosted)
+"Agent" means a request with the `X-API-Key` header when `PILOT_API_KEY` is set (anyone otherwise). "Link holder" means `Authorization: Bearer <token>`, where the token is the last part of the rescue link.
 
-By default, rescue URLs print to stdout. Use the `on_rescue_url` callback to send them anywhere:
+`cdp_url` can be `ws://`, `wss://`, or `http://host:port` (the browser's debugging address). `target_url` picks which tab to use if there are several.
 
-```python
-import httpx
+**Status** is `PAUSED_NEEDS_HUMAN` while waiting, then `RUNNING` (solved), `UNSOLVABLE`, or `DEAD` (the browser went away).
 
-SLACK_WEBHOOK = "https://hooks.slack.com/services/T.../B.../..."
+**Actions** for `/act`: `click_coords {x, y, modifiers?}`, `click {selector}`, `type {selector, text}`, `type_focused {text}`, `key {key}`, `scroll {x, y, deltaX, deltaY}`, `drag {x, y, toX, toY, steps?}`, `navigate {url}`, `screenshot`. Each returns a fresh screenshot.
 
-async def notify_slack(url, reason):
-    async with httpx.AsyncClient() as client:
-        await client.post(SLACK_WEBHOOK, json={
-            "text": f"Agent needs help: {reason}\n{url}"
-        })
+## Development
 
-tools = create_pilot_tools(on_rescue_url=notify_slack)
+```bash
+npm test                                        # end to end, no human needed (about 15 seconds)
+python test/test_browser_use_plugin.py          # the Browser Use plugin, no LLM needed
 ```
 
-Works with any notification system — Slack, Discord, email, PagerDuty, SMS via Twilio, or a custom dashboard.
+`npm test` runs a real server, a headless Chrome as the agent, and a second headless Chrome that uses the actual rescue page as the person would: it clicks through the live stream, types, and presses Done. It also checks access control, the "Can't solve" note, timeouts, the `http://` CDP path and webhooks.
 
-## Deterministic escalation
+The server is [server.js](server.js) (Express, `ws` and `puppeteer-core`), and the rescue page is [public/rescue.html](public/rescue.html). There's no build step.
 
-The LLM decides when to call `request_human_help`, but LLMs don't always know they're stuck. For reliable escalation, use Browser Use's `on_step_end` hook to auto-escalate after repeated failures:
+## License
 
-```python
-from browser_use_plugin import create_pilot_tools
-
-tools = create_pilot_tools()
-
-async def auto_escalate(agent):
-    """If agent has failed 3+ consecutive steps, force a rescue."""
-    history = agent.history
-    if len(history) < 3:
-        return
-
-    recent_errors = [h for h in history[-3:] if h.result and not h.result[0].success]
-    if len(recent_errors) >= 3:
-        # Agent is stuck — trigger rescue directly
-        # The LLM will see the request_human_help tool and use it next step
-        agent.task.add_message(
-            "You have failed 3 times in a row. Use request_human_help immediately."
-        )
-
-agent = Agent(task="...", llm=llm, tools=tools)
-await agent.run(on_step_end=auto_escalate)
-```
-
-This catches the 11% of cases where the agent doesn't know it's failing.
-
-## Tested against
-
-- hCaptcha on htsapi.dev (interactive image challenge)
-- LinkedIn login (credentials + potential CAPTCHA)
-- httpbin forms (click, type, radio buttons, checkboxes)
-- Slider CAPTCHAs (drag relay with eased mouse movement)
-- Animated challenges (live streaming via CDP screencast)
-- Wikipedia (mouse wheel scrolling)
+MIT

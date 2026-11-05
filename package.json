@@ -1,24 +1,30 @@
 {
   "name": "pilot-rescue",
-  "version": "0.6.0",
-  "description": "Human rescue for AI browser agents. When your agent gets stuck, one function call gets a human to solve it.",
-  "main": "server.js",
+  "version": "0.9.0",
+  "description": "When your browser automation gets stuck, send a link to a human. They fix it in the live page, click Done, and your script carries on.",
+  "main": "sdk.js",
+  "files": [
+    "sdk.js",
+    "server.js",
+    "public/",
+    "browser_use_plugin.py"
+  ],
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js",
-    "demo": "node demo.js"
+    "demo": "node examples/try-it.js",
+    "test": "node test/e2e.js"
   },
   "keywords": [
-    "ai-agent",
-    "browser-automation",
     "human-in-the-loop",
-    "captcha",
+    "browser-automation",
+    "ai-agent",
     "puppeteer",
     "playwright",
     "browser-use",
     "cdp",
-    "rescue",
-    "mcp"
+    "captcha",
+    "2fa",
+    "handoff"
   ],
   "author": "rozetyp",
   "license": "MIT",
@@ -33,6 +39,10 @@
   },
   "dependencies": {
     "express": "^5.2.1",
-    "puppeteer": "^24.35.0"
+    "puppeteer-core": "^24.43.1",
+    "ws": "^8.20.0"
+  },
+  "devDependencies": {
+    "puppeteer": "^24.43.1"
   }
 }
