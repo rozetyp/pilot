@@ -146,7 +146,7 @@ All optional.
 |---|---|---|
 | `PORT` | `3001` | Server port. |
 | `PUBLIC_URL` | `http://localhost:$PORT` | Base of the rescue links. Set it when the person opening the link isn't on the same machine. |
-| `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Without it, only programs on the same machine connecting to localhost directly can (not through Docker, a proxy or a tunnel), and the server won't start with a `PUBLIC_URL` other than localhost. |
+| `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Without it, only programs on the same machine connecting to localhost directly can (not from Docker or another machine), and the server won't start with a `PUBLIC_URL` other than localhost. |
 | `PILOT_SECRET` | random per start | Signs rescue links. Open rescues end at a restart either way, so you rarely need it. |
 | `PILOT_WEBHOOK_URL` | none | Where to POST each rescue link (Slack, Discord, or your own endpoint). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | none | Send each rescue link to a Telegram chat. |
@@ -158,7 +158,7 @@ To open links from a phone or from another network, put the server behind HTTPS 
 - **Rescue links** are HMAC-signed and can be opened for 10 minutes. Opening one gives the rescue page a separate key for that session, which controls the tab until the person presses Done or "Can't solve", your agent gives up (the SDK's timeout closes the session), or the server drops the session after 30 minutes. After 10 minutes the link itself is useless, including for direct API calls. Within those 10 minutes it isn't single-use or tied to a device, so send it to a private channel.
 - **Sessions are private.** Only your agent and whoever opened that session's link can see or touch a session; to anyone else a session ID doesn't exist.
 - **After a rescue ends, the link can no longer drive or see the browser.** Input, screenshots and the live stream are refused; the link can still read the final status.
-- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. Without `PILOT_API_KEY`, only programs on the same machine connecting to localhost directly can start sessions: requests through a proxy or tunnel, and web pages that point a domain at your machine, are refused. Set a key before anyone else can reach the server.
+- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. Without `PILOT_API_KEY`, only programs on the same machine connecting to localhost directly can start sessions: other machines, web pages that point a domain at your machine, and requests a proxy or tunnel marks as forwarded are refused. Pilot can't recognize every proxy, so set a key before anyone else can reach the server.
 
 ## Limitations
 
