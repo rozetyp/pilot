@@ -18,12 +18,14 @@ const { WebSocketServer } = require("ws");
 const { version } = require("./package.json");
 
 const PORT = Number(process.env.PORT) || 3001;
-const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
+let PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, ""); // mcp.js can switch it to a tunnel
 const SECRET = process.env.PILOT_SECRET || crypto.randomBytes(32).toString("hex");
 const API_KEY = process.env.PILOT_API_KEY || "";
 const WEBHOOK_URL = process.env.PILOT_WEBHOOK_URL || "";
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
+const NTFY_TOPIC = process.env.PILOT_NTFY_TOPIC || "";
+const NTFY_SERVER = (process.env.PILOT_NTFY_SERVER || "https://ntfy.sh").replace(/\/$/, "");
 
 const LINK_TTL_MS = 10 * 60 * 1000;     // rescue link validity
 const SESSION_TTL_MS = 30 * 60 * 1000;  // abandoned sessions are reaped after this
@@ -113,7 +115,7 @@ function verifyToken(token) {
 
 // --- Notifications -------------------------------------------------------
 // The rescue link is always printed to stdout. It can also go to a webhook
-// (Slack and Discord incoming webhooks both work) and/or Telegram.
+// (Slack and Discord incoming webhooks both work), Telegram, and/or a phone through ntfy.
 
 async function notify({ session_id, pilot_url, context }) {
   const text = `Agent needs help: ${context || "no context given"}\n${pilot_url}`;
@@ -134,6 +136,14 @@ async function notify({ session_id, pilot_url, context }) {
       body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text }),
     }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); }));
   }
+  // ntfy (a free push app) buzzes a phone. A localhost link wouldn't open there, so it isn't sent.
+  if (NTFY_TOPIC && !LOCAL_HOSTS.includes(new URL(pilot_url).hostname)) {
+    jobs.push(fetch(`${NTFY_SERVER}/${NTFY_TOPIC}`, {
+      method: "POST",
+      headers: { Title: "Your agent needs you", Click: pilot_url, Priority: "high", Tags: "raising_hand" },
+      body: Buffer.from(context || "Tap to take over the browser.").subarray(0, 3500).toString(), // ntfy's limit is 4096 bytes
+    }).then((r) => { if (!r.ok) throw new Error(`ntfy HTTP ${r.status}`); }));
+  }
   for (const r of await Promise.allSettled(jobs)) {
     if (r.status === "rejected") console.log(`[${session_id}] notification failed: ${r.reason.message}`);
   }
@@ -151,6 +161,16 @@ async function readViewport(page) {
 
 // --- CDP screencast ------------------------------------------------------
 
+// Each rescue page gets the newest frame only, and at most two it hasn't confirmed ("ack").
+// Sending every frame lets them queue up on a slow phone link (behind a tunnel, where this
+// server can't see the queue), and the view falls further and further behind.
+function sendFrame(ws, data) {
+  if (ws.readyState !== 1) return;
+  if ((ws.inFlight || 0) >= 2) { ws.latest = data; return; }
+  ws.inFlight = (ws.inFlight || 0) + 1;
+  ws.send(data);
+}
+
 async function startScreencast(session) {
   try {
     const cdp = await session.page.createCDPSession();
@@ -160,7 +180,7 @@ async function startScreencast(session) {
 
     cdp.on("Page.screencastFrame", ({ data, sessionId: frameId }) => {
       cdp.send("Page.screencastFrameAck", { sessionId: frameId }).catch(() => {});
-      for (const ws of session.watchers || []) if (ws.readyState === 1) ws.send(data);
+      for (const ws of session.watchers || []) sendFrame(ws, data);
     });
     cdp.on("CDPSession.Disconnected", () => {
       session.screencastActive = false;
@@ -201,14 +221,20 @@ wss.on("connection", (ws, req) => {
   }
 
   s.watchers.add(ws);
+  s.openedAt ||= new Date(); // the rescue page connected; link previews in chat apps don't get this far
   ws.on("close", () => s.watchers?.delete(ws));
+  ws.on("message", (m) => {
+    if (String(m) !== "ack") return;
+    ws.inFlight = Math.max(0, (ws.inFlight || 1) - 1);
+    if (ws.latest) { const d = ws.latest; ws.latest = null; sendFrame(ws, d); }
+  });
 
   if (!s.screencastActive) {
     ws.send("__DEAD__");
   } else {
     // Send a screenshot right away; the first screencast frame can take a moment.
     s.page.screenshot({ encoding: "base64", type: "jpeg", quality: 60 })
-      .then((img) => { if (ws.readyState === 1) ws.send(img); })
+      .then((img) => sendFrame(ws, img))
       .catch(() => {});
   }
 });
@@ -264,7 +290,7 @@ app.post("/sessions", async (req, res) => {
     await startScreencast(session);
     notify({ session_id: id, pilot_url, context }); // fire and forget
 
-    res.json({ session_id: id, pilot_url, streaming: session.screencastActive, expires_in: LINK_TTL_MS / 1000 });
+    res.json({ session_id: id, pilot_url, page_url: page.url(), streaming: session.screencastActive, expires_in: LINK_TTL_MS / 1000 });
   } catch (e) {
     res.status(502).json({ error: "Could not connect to the browser", detail: e.message });
   }
@@ -276,15 +302,16 @@ app.get("/sessions/:id", (req, res) => {
   if (!s) return;
 
   let alive = true;
-  try { alive = !!s.page && s.browser.connected; } catch { alive = false; }
+  try { alive = !!s.page && !s.page.isClosed() && s.browser.connected; } catch { alive = false; }
 
   res.json({
     session_id: req.params.id,
-    status: alive ? s.status : "DEAD",
+    status: alive || !isActive(s) ? s.status : "DEAD",
     context: s.context,
     message: s.message,
     viewport: s.viewport,
     actions: s.trace.length,
+    opened: !!s.openedAt,
     created_at: s.createdAt,
     resolved_at: s.resolvedAt,
   });
@@ -345,7 +372,9 @@ app.post("/sessions/:id/act", async (req, res) => {
       case "screenshot": break;
       default: return res.status(400).json({ error: `Unknown action: ${action}` });
     }
-    const screenshot = await page.screenshot({ encoding: "base64", type: "jpeg", quality: 70 });
+    // Only the screenshot action returns one: the live stream already shows the result, and a
+    // screenshot on every tap slowed phones down.
+    const screenshot = action === "screenshot" ? await page.screenshot({ encoding: "base64", type: "jpeg", quality: 70 }) : undefined;
     s.viewport = (await readViewport(page)) || s.viewport;
     s.trace.push({ action, at: new Date().toISOString() });
     res.json({ success: true, screenshot, viewport: s.viewport });
@@ -389,7 +418,7 @@ app.get("/pilot/:token", (req, res) => {
   const s = sessions.get(data.sessionId);
   if (!s) return res.status(404).send("This rescue has already ended.");
   const params = new URLSearchParams({ session: data.sessionId, key: s.operatorKey, context: s.context || "" });
-  res.redirect(`/public/rescue.html?${params}`);
+  res.redirect(`../public/rescue.html?${params}`); // relative, so it also works through a relay
 });
 
 app.use("/public", express.static(path.join(__dirname, "public")));
@@ -409,7 +438,7 @@ app.use((err, req, res, next) => {
 const reaper = setInterval(async () => {
   for (const [id, s] of sessions) {
     let dead = false;
-    try { dead = !s.page || !s.browser.connected; } catch { dead = true; }
+    try { dead = !s.page || s.page.isClosed() || !s.browser.connected; } catch { dead = true; }
     if (dead || Date.now() - s.createdAt.getTime() > SESSION_TTL_MS) {
       await stopScreencast(s);
       sessions.delete(id);
@@ -421,20 +450,31 @@ reaper.unref();
 
 // --- Start ---------------------------------------------------------------
 
-if (require.main === module) {
+// Used by `node server.js` and by mcp.js, which runs the server in its own process.
+function start(onListening) {
   // A non-local PUBLIC_URL means people elsewhere will use this server: that needs a key.
   if (!API_KEY && !LOCAL_HOSTS.includes(new URL(PUBLIC_URL).hostname)) {
-    console.error(`PUBLIC_URL is ${PUBLIC_URL} but PILOT_API_KEY is not set, so anyone who reaches that address could start sessions.`);
-    console.error("Set PILOT_API_KEY to a long random string and pass it to the SDK as apiKey.");
-    process.exit(1);
+    throw new Error(`PUBLIC_URL is ${PUBLIC_URL} but PILOT_API_KEY is not set, so anyone who reaches that address could start sessions. ` +
+      "Set PILOT_API_KEY to a long random string (the SDK takes it as apiKey; the MCP server reads the same variable).");
   }
-  server.listen(PORT, () => {
+  return server.listen(PORT, () => {
     console.log(`Pilot ${version} listening on http://localhost:${PORT}`);
     console.log(`  rescue links: ${PUBLIC_URL}/pilot/...`);
-    console.log(`  notifications: stdout${WEBHOOK_URL ? " + webhook" : ""}${TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID ? " + telegram" : ""}`);
+    console.log(`  notifications: stdout${WEBHOOK_URL ? " + webhook" : ""}${TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID ? " + telegram" : ""}${NTFY_TOPIC ? " + ntfy" : ""}`);
     if (!API_KEY) console.log("  PILOT_API_KEY not set: only programs on this machine, connecting to localhost directly, can start sessions.");
     if (!process.env.PILOT_SECRET) console.log("  PILOT_SECRET not set: rescue links stop working when the server restarts.");
+    onListening?.();
   });
 }
 
-module.exports = { app, server, sessions };
+if (require.main === module) {
+  try { start(); } catch (e) { console.error(e.message); process.exit(1); }
+}
+
+// Rescue links made after this call use the new address (mcp.js opens a tunnel on the first rescue).
+function setPublicUrl(url) {
+  if (!API_KEY) throw new Error("A public address needs PILOT_API_KEY.");
+  PUBLIC_URL = url.replace(/\/$/, "");
+}
+
+module.exports = { app, server, sessions, start, setPublicUrl, PORT };

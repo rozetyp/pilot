@@ -18,7 +18,7 @@
     .timer { font-size: 11px; color: #666; font-variant-numeric: tabular-nums; }
 
     .nav-bar { padding: 5px 10px; border-bottom: 1px solid #1a1a1a; display: flex; gap: 6px; flex-shrink: 0; }
-    .nav-bar input { flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid #222; background: #0d0d0d; color: #bbb; font-size: 12px; font-family: monospace; outline: none; }
+    .nav-bar input { flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid #222; background: #0d0d0d; color: #bbb; font-size: 16px; font-family: monospace; outline: none; }
     .nav-bar input:focus { border-color: #444; color: #fff; }
     .btn-go { background: #1a1a1a; color: #777; font-size: 12px; padding: 6px 12px; border-radius: 6px; font-weight: 600; }
     .btn-go:hover { background: #252525; color: #aaa; }
@@ -61,6 +61,7 @@
       .bar { padding: 12px 20px; }
       #screen { max-width: 90vw; max-height: calc(100vh - 182px); border-radius: 4px; }
       .controls input { font-size: 13px; max-width: 300px; }
+      .nav-bar input { font-size: 12px; }
       .toast { bottom: 140px; }
     }
   </style>
@@ -97,6 +98,7 @@
     <div class="controls">
       <input type="text" id="typeInput" placeholder="Type here..." onkeydown="handleInputKey(event)" autocomplete="off" autocorrect="off" autocapitalize="off">
       <button class="btn-send" onclick="sendType()">Send</button>
+      <button class="btn-send" onclick="postAction({ action: 'key', key: 'Enter' })" title="Press Enter in the page">Enter</button>
     </div>
     <div class="actions">
       <button class="btn-drag" id="dragBtn" onclick="toggleDragMode()">Drag</button>
@@ -122,13 +124,15 @@
     const params = new URLSearchParams(window.location.search);
     const SESSION_ID = params.get('session');
     const TOKEN = params.get('key');
-    const WS_BASE = window.location.protocol === 'https:' ? 'wss://' + window.location.host : 'ws://' + window.location.host;
-    const CONTEXT = decodeURIComponent(params.get('context') || '');
+    // Relative to where this page is served: '/' on a Pilot server, '/r/<id>/' through a relay.
+    const BASE = window.location.pathname.replace(/public\/rescue\.html$/, '');
+    const WS_BASE = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + BASE;
+    const CONTEXT = params.get('context') || ''; // already decoded: decoding again breaks on '%'
 
-    const API = '/sessions/' + SESSION_ID;
+    const API = BASE + 'sessions/' + SESSION_ID;
     const AUTH = { 'Authorization': 'Bearer ' + TOKEN };
     let viewport = null; // page's CSS viewport, reported by the server
-    const WS_URL = WS_BASE + '/ws?session=' + SESSION_ID + '&key=' + TOKEN;
+    const WS_URL = WS_BASE + 'ws?session=' + SESSION_ID + '&key=' + TOKEN;
 
     if (CONTEXT) document.getElementById('contextText').textContent = CONTEXT;
 
@@ -228,6 +232,8 @@
       ws.onmessage = (e) => {
         if (e.data === '__DEAD__') { showEnd('\u26A0', 'Agent disconnected', 'Browser is no longer available.'); return; }
         img.src = 'data:image/jpeg;base64,' + e.data;
+        // Confirm the frame once it's drawn: the server sends the next one only then.
+        img.decode().catch(() => {}).finally(() => { if (ws.readyState === 1) ws.send('ack'); });
         updateFps();
       };
       ws.onclose = () => {

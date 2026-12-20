@@ -94,6 +94,82 @@ This is browser-use 1.0: actions no longer receive the browser, so pass the same
 
 LLMs often try CAPTCHAs and logins themselves before asking. [examples/browser_use_agent.py](examples/browser_use_agent.py) shows a system-prompt line that makes the agent hand over straight away.
 
+### MCP (Claude Code, Cursor, Claude Desktop and other MCP clients)
+
+[`mcp.js`](mcp.js) is an MCP server for agents that drive a browser through another MCP server, such as [Playwright MCP](https://github.com/microsoft/playwright-mcp). It adds two tools: `request_human_help(reason, page_url)` returns a rescue link, usually within a second or two, and `wait_for_human(id)` waits up to 25 seconds per call by default and reports when the person is done. Short calls keep every client's tool timeout out of the way while the person works.
+
+Your browser MCP keeps launching and driving the browser; it only needs to open a debugging port (9333) so Pilot can attach during a rescue. For Playwright MCP, [`playwright-mcp.json`](playwright-mcp.json) in this repo does that:
+
+```bash
+git clone https://github.com/rozetyp/pilot && cd pilot
+npm install --omit=dev    # skips the Chrome download that only the demo and tests need
+# run these two inside the pilot folder: $PWD is its path
+claude mcp add --scope user pilot -- node "$PWD/mcp.js"
+claude mcp add --scope user playwright -- npx @playwright/mcp@latest --config "$PWD/playwright-mcp.json"
+```
+
+`--scope user` makes both available in every project; without it they exist only in the `pilot` folder. `claude mcp list` shows whether they're connected.
+
+Other clients take the same two entries as JSON:
+
+```json
+{
+  "mcpServers": {
+    "pilot": { "command": "node", "args": ["/path/to/pilot/mcp.js"] },
+    "playwright": { "command": "npx", "args": ["@playwright/mcp@latest", "--config", "/path/to/pilot/playwright-mcp.json"] }
+  }
+}
+```
+
+For Chrome DevTools MCP, give it the port instead:
+
+```json
+"chrome-devtools": { "command": "npx", "args": ["chrome-devtools-mcp@latest", "--chromeArg=--remote-debugging-port=9333"] }
+```
+
+If the browser MCP runs without that port, `request_human_help` tells the agent what to change.
+
+Desktop apps such as Cursor and Claude Desktop start MCP servers without your shell's `PATH`, so `node` or `npx` may not be found (the server shows as failed). Use full paths in `command`: whatever `which node` and `which npx` print.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PILOT_CDP_URL` | `http://127.0.0.1:9333` | The browser to attach to, for example a cloud browser's `wss://` address. The agent can also pass `cdp_url` per call. |
+| `PILOT_PORT` | any free port | Port of the Pilot server inside the MCP process. Set it when a tunnel points at it. |
+| `PILOT_URL` | none | Use a Pilot server that's already running instead. |
+
+How it behaves:
+
+- The agent is told to write the link in its reply, and the link is in the tool result. In a run nobody watches (`claude -p`, a scheduled job), nobody sees either until the run ends: set up Telegram or a webhook for those. A `localhost` link opens only on this computer.
+- Pilot tells the agent when to ask for help. If yours still asks you for passwords instead, add a line like this to its instructions (`CLAUDE.md`, a system prompt): "When a site needs a login, a code or a CAPTCHA you can't handle, call request_human_help and wait for the person."
+- The link can be opened for 10 minutes. If nobody opens it by then, `wait_for_human` says so and the agent can ask again. Once it's open, you have until the rescue is 30 minutes old; restarting the client ends it.
+- Pilot shows the tab whose URL contains `page_url`. With a local debugging port it refuses when no tab or several tabs match; a cloud browser's `wss://` address can't list its tabs, so there it takes the first match.
+- The debugging port is open to programs on your computer: any of them can drive that browser while it runs.
+- Running two agents at the same time? Give each its own port: a second Chrome asked for a port that's taken still starts, and Pilot would attach to the first one. Copy `playwright-mcp.json` with another port and set `PILOT_CDP_URL` to match.
+
+#### Rescues on your phone
+
+To have your phone buzz when the agent needs you, wherever you are, pair it once:
+
+```bash
+node mcp.js pair
+```
+
+Install the free [ntfy](https://ntfy.sh) app, subscribe to the topic `pair` shows (scan the QR code on Android, or type the topic on iPhone), and press Enter for a test notification. Then restart your MCP client.
+
+From then on, rescue links work from any network, and each rescue sends a notification you tap to open. Pilot connects out to the relay on pilotapp.dev and keeps that one connection open; links look like `https://pilotapp.dev/r/<id>/pilot/...`, and the relay passes the rescue page through that connection to your computer. Nothing on your computer needs to be reachable from the internet. `node mcp.js unpair` turns phone rescues off.
+
+The relay is free for 25 solved rescues per computer per calendar month (UTC); only rescues finished with Done count. Past that, a new link says so and shows how to ask for more, and the agent is told.
+
+Good to know:
+
+- Through the relay, only the rescue page's own routes are reachable, and starting a rescue never is. Pilot creates its own API key whenever it has a public address.
+- A rescue link stops opening after 10 minutes, but a page already open keeps control of the browser until the rescue ends, so treat links like passwords. The relay sees the rescue page's traffic (the page's images, what you type and the rescue link), as any tunnel does: while a rescue is open it could technically send input to that tab. It forwards the traffic without storing it, and it can reach only the rescue page's routes.
+- Notifications pass through ntfy.sh, a third party, with the reason the agent wrote and the link. Topics are public to anyone who knows the name, and the link in a notification opens the rescue, so treat the topic like a password; yours is random. Use `PILOT_NTFY_SERVER` for your own ntfy server.
+- Your computer has to stay awake and online while the agent runs.
+- Prefer not to use the relay? `PILOT_RELAY=off` uses a [Cloudflare quick tunnel](https://try.cloudflare.com) instead (Pilot downloads the `cloudflared` program once, on first use; slower to start, and Cloudflare limits how many one network opens); Pilot also falls back to one when the relay is unreachable. For your own domain or tunnel, set `PILOT_PORT`, point your HTTPS proxy or tunnel at it, and set `PUBLIC_URL` and `PILOT_API_KEY`.
+
+The [configuration](#configuration) variables work too: ntfy is `PILOT_NTFY_TOPIC`, next to Telegram and webhooks.
+
 ### Anything else
 
 It's plain HTTP. Create a rescue, poll until it's no longer `PAUSED_NEEDS_HUMAN`, then release it:
@@ -150,6 +226,7 @@ All optional.
 | `PILOT_SECRET` | random per start | Signs rescue links. Open rescues end at a restart either way, so you rarely need it. |
 | `PILOT_WEBHOOK_URL` | none | Where to POST each rescue link (Slack, Discord, or your own endpoint). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | none | Send each rescue link to a Telegram chat. |
+| `PILOT_NTFY_TOPIC` | none | Push each rescue link to phones subscribed to this [ntfy](https://ntfy.sh) topic (only links on a public address, not `localhost`). `PILOT_NTFY_SERVER` points at your own ntfy server. |
 
 To open links from a phone or from another network, put the server behind HTTPS (any reverse proxy, or a tunnel such as `cloudflared` or `ngrok`), set `PUBLIC_URL` to that address, and set `PILOT_API_KEY`.
 
@@ -202,7 +279,7 @@ The SDK and the Browser Use plugin work with both: point them at `https://pilota
 
 **Status** is `PAUSED_NEEDS_HUMAN` while waiting, then `RUNNING` (solved), `UNSOLVABLE`, or `DEAD` (the browser went away).
 
-**Actions** for `/act`: `click_coords {x, y, modifiers?}`, `click {selector}`, `type {selector, text}`, `type_focused {text}`, `key {key}`, `scroll {x, y, deltaX, deltaY}`, `drag {x, y, toX, toY, steps?}`, `navigate {url}`, `screenshot`. Each returns a fresh screenshot.
+**Actions** for `/act`: `click_coords {x, y, modifiers?}`, `click {selector}`, `type {selector, text}`, `type_focused {text}`, `key {key}`, `scroll {x, y, deltaX, deltaY}`, `drag {x, y, toX, toY, steps?}`, `navigate {url}`, `screenshot`. Each returns the page's `viewport`; `screenshot` also returns the image.
 
 ## Development
 
