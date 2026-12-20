@@ -15,6 +15,8 @@ if (result.solved) {
 
 It's for the moments only a person can handle: a login that needs real credentials, an SMS or authenticator code, a CAPTCHA your solver can't do, a consent wall, a page layout your agent has never seen. Pilot works with Puppeteer, Playwright and [Browser Use](https://github.com/browser-use/browser-use), with a local Chrome or a cloud browser, and the link can go to the console, Slack, Discord, Telegram or your own code.
 
+It runs on your server and sends the link to your people, so passwords and codes stay on your side and never pass through the model's prompt. MIT licensed. Prefer not to run a server? [We can host it](https://pilotapp.dev/hosted).
+
 ## Try it in a minute
 
 ```bash
@@ -164,14 +166,15 @@ To open links from a phone or from another network, put the server behind HTTPS 
 
 ## Hosted version
 
-A hosted version of Pilot runs at [pilotapp.dev](https://pilotapp.dev). It's the same rescue mechanism with a different arrangement:
+Prefer not to run a server? We host Pilot at [pilotapp.dev](https://pilotapp.dev/hosted): the same rescue mechanism, and our team takes the rescues your people don't.
 
 | | This repo (self-hosted) | pilotapp.dev (hosted) |
 |---|---|---|
-| Who solves the problem | You or your team | Pilot's operator |
+| Who solves the problem | You or your team | Your people first, then our team for the rescues they don't take |
 | Which browsers | Anything your server can reach, including Chrome on your laptop | Cloud browsers with a public CDP URL (Browserbase, Browserless and similar); it can't reach your localhost |
-| Where the link goes | Console, webhook, Telegram, or your own code | Pilot's operator; your script just waits |
+| Where the link goes | Console, webhook, Telegram, or your own code | Our team, and your own code |
 | Accounts and cost | None, free, MIT | API key; 10 free rescues, then $49 for 50, charged only when solved |
+| Response times | Up to your team | We're a small crew, so not guaranteed, but we take each rescue as fast as we can |
 | Who runs the server | You | Pilot |
 
 The SDK and the Browser Use plugin work with both: point them at `https://pilotapp.dev` and pass your API key.
