@@ -142,19 +142,19 @@ All optional.
 |---|---|---|
 | `PORT` | `3001` | Server port. |
 | `PUBLIC_URL` | `http://localhost:$PORT` | Base of the rescue links. Set it when the person opening the link isn't on the same machine. |
-| `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Set it whenever the server is reachable by anyone else. |
+| `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Without it, only programs on the same machine connecting to localhost directly can (not through Docker, a proxy or a tunnel), and the server won't start with a `PUBLIC_URL` other than localhost. |
 | `PILOT_SECRET` | random per start | Signs rescue links. Open rescues end at a restart either way, so you rarely need it. |
 | `PILOT_WEBHOOK_URL` | none | Where to POST each rescue link (Slack, Discord, or your own endpoint). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | none | Send each rescue link to a Telegram chat. |
 
-To open links from a phone or from another network, put the server behind HTTPS (any reverse proxy, or a tunnel such as `cloudflared` or `ngrok`) and set `PUBLIC_URL` to that address.
+To open links from a phone or from another network, put the server behind HTTPS (any reverse proxy, or a tunnel such as `cloudflared` or `ngrok`), set `PUBLIC_URL` to that address, and set `PILOT_API_KEY`.
 
 ## Security
 
-- **Rescue links** are HMAC-signed and can be opened for 10 minutes. Once open, a link controls that tab until the person presses Done or "Can't solve", your agent gives up (the SDK's timeout closes the session), or the server drops the session after 30 minutes. A link isn't single-use or tied to a device, so send it to a private channel.
-- **Sessions are private.** Only the API key (if you set one) and the holder of that session's link can see or touch a session; to anyone else a session ID doesn't exist.
+- **Rescue links** are HMAC-signed and can be opened for 10 minutes. Opening one gives the rescue page a separate key for that session, which controls the tab until the person presses Done or "Can't solve", your agent gives up (the SDK's timeout closes the session), or the server drops the session after 30 minutes. After 10 minutes the link itself is useless, including for direct API calls. Within those 10 minutes it isn't single-use or tied to a device, so send it to a private channel.
+- **Sessions are private.** Only your agent and whoever opened that session's link can see or touch a session; to anyone else a session ID doesn't exist.
 - **After a rescue ends, the link can no longer drive or see the browser.** Input, screenshots and the live stream are refused; the link can still read the final status.
-- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. Set `PILOT_API_KEY` before the server is reachable from outside your machine, so strangers can't start sessions or make it connect anywhere.
+- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. Without `PILOT_API_KEY`, only programs on the same machine connecting to localhost directly can start sessions: requests through a proxy or tunnel, and web pages that point a domain at your machine, are refused. Set a key before anyone else can reach the server.
 
 ## Limitations
 
@@ -189,10 +189,10 @@ The SDK and the Browser Use plugin work with both: point them at `https://pilota
 | `POST` | `/sessions/:id/act` | link holder while open | One input action (below) |
 | `POST` | `/sessions/:id/resume` | link holder while open | Finish: `{ solved: true }` or `{ solved: false, message }` |
 | `DELETE` | `/sessions/:id` | agent or link holder | Release the session; the browser keeps running |
-| `GET` | `/pilot/:token` | anyone with the link | The rescue page |
+| `GET` | `/pilot/:token` | anyone with the link | The rescue page, while the link is valid |
 | `GET` | `/health` | anyone | `{ status, sessions, uptime }` |
 
-"Agent" means a request with the `X-API-Key` header when `PILOT_API_KEY` is set (anyone otherwise). "Link holder" means `Authorization: Bearer <token>`, where the token is the last part of the rescue link.
+"Agent" means a request with the `X-API-Key` header when `PILOT_API_KEY` is set, otherwise a request made directly to localhost from the same machine. "Link holder" means `Authorization: Bearer <key>`, where the key is what opening the rescue link hands the page (the `key` in the rescue page's address).
 
 `cdp_url` can be `ws://`, `wss://`, or `http://host:port` (the browser's debugging address). `target_url` picks which tab to use if there are several.
 

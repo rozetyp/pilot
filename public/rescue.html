@@ -121,14 +121,14 @@
   <script>
     const params = new URLSearchParams(window.location.search);
     const SESSION_ID = params.get('session');
-    const TOKEN = params.get('token');
+    const TOKEN = params.get('key');
     const WS_BASE = window.location.protocol === 'https:' ? 'wss://' + window.location.host : 'ws://' + window.location.host;
     const CONTEXT = decodeURIComponent(params.get('context') || '');
 
     const API = '/sessions/' + SESSION_ID;
     const AUTH = { 'Authorization': 'Bearer ' + TOKEN };
     let viewport = null; // page's CSS viewport, reported by the server
-    const WS_URL = WS_BASE + '/ws?session=' + SESSION_ID + '&token=' + TOKEN;
+    const WS_URL = WS_BASE + '/ws?session=' + SESSION_ID + '&key=' + TOKEN;
 
     if (CONTEXT) document.getElementById('contextText').textContent = CONTEXT;
 

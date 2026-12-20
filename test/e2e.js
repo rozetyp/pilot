@@ -55,17 +55,28 @@ async function main() {
   console.log("\nrescue: solved through the operator page");
   const pilot = require("../sdk")(BASE, { apiKey: "test-key" });
 
+  // Open a rescue link the way a browser does; the redirect carries the operator key.
+  const openLink = async (url) => {
+    const loc = (await fetch(url, { redirect: "manual" })).headers.get("location") || "";
+    const q = new URL(loc, BASE).searchParams;
+    return { sid: q.get("session"), OP: { ...J, Authorization: `Bearer ${q.get("key")}` } };
+  };
+
   const operator = async (url) => {
     const token = url.split("/pilot/")[1];
-    const sid = Buffer.from(token, "base64url").toString().split("|")[0];
+    const { sid, OP } = await openLink(url);
     const S = (p = "") => `${BASE}/sessions/${sid}${p}`;
-    const OP = { ...J, Authorization: `Bearer ${token}` };
 
     check("status hidden from callers without key or token", (await fetch(S())).status === 404);
     check("screenshot hidden from anonymous callers", (await fetch(S("/screenshot"))).status === 404);
     check("anonymous input is rejected", (await fetch(S("/act"), { method: "POST", headers: J, body: '{"action":"screenshot"}' })).status === 404);
     check("anonymous release is rejected", (await fetch(S(), { method: "DELETE" })).status === 404);
     check("agent key can read status", (await fetch(S(), { headers: KEY })).status === 200);
+    check("the link itself can't drive the browser", (await fetch(S("/act"), { method: "POST", headers: { ...J, Authorization: `Bearer ${token}` }, body: '{"action":"screenshot"}' })).status === 404);
+    const past = `${sid}|${Date.now() - 1000}`;
+    const sig = require("crypto").createHmac("sha256", "test-secret").update(past).digest("hex");
+    check("an expired link can't be opened", (await fetch(`${BASE}/pilot/${Buffer.from(`${past}|${sig}`).toString("base64url")}`, { redirect: "manual" })).status === 403);
+    check("operator key can read status", (await fetch(S(), { headers: OP })).status === 200);
 
     const ui = await (await operatorBrowser.newPage());
     await ui.setViewport({ width: 1200, height: 900 });
@@ -122,9 +133,8 @@ async function main() {
   const r2 = await pilot.rescue(page, "Needs a password", {
     quiet: true, timeout: 20_000,
     onRescueUrl: async (u) => {
-      const token = u.split("/pilot/")[1];
-      const sid = Buffer.from(token, "base64url").toString().split("|")[0];
-      await fetch(`${BASE}/sessions/${sid}/resume`, { method: "POST", headers: { ...J, Authorization: `Bearer ${token}` }, body: JSON.stringify({ solved: false, message: "no credentials" }) });
+      const { sid, OP } = await openLink(u);
+      await fetch(`${BASE}/sessions/${sid}/resume`, { method: "POST", headers: OP, body: JSON.stringify({ solved: false, message: "no credentials" }) });
     },
   });
   check("rescue() reports unsolvable with the operator's note", r2.error === "unsolvable" && r2.message === "no credentials", JSON.stringify(r2));
@@ -139,9 +149,8 @@ async function main() {
   const r4 = await pilot.rescue({ url: () => page.url() }, "http address", {
     quiet: true, timeout: 20_000, cdpUrl: `http://${wsUrl.host}`,
     onRescueUrl: async (u) => {
-      const token = u.split("/pilot/")[1];
-      const sid = Buffer.from(token, "base64url").toString().split("|")[0];
-      await fetch(`${BASE}/sessions/${sid}/resume`, { method: "POST", headers: { ...J, Authorization: `Bearer ${token}` }, body: "{}" });
+      const { sid, OP } = await openLink(u);
+      await fetch(`${BASE}/sessions/${sid}/resume`, { method: "POST", headers: OP, body: "{}" });
     },
   });
   check("rescue() works with an http:// CDP address and no Puppeteer page", r4.solved === true, JSON.stringify(r4));

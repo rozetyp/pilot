@@ -8,12 +8,12 @@ without an LLM: the `request_human_help` action is invoked directly and a script
 """
 
 import asyncio
-import base64
 import os
 import socket
 import subprocess
 import sys
 import time
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -39,9 +39,9 @@ def free_port():
 
 
 def session_of(url):
-    token = url.split("/pilot/")[1]
-    raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
-    return raw.split("|")[0], token
+    # Open the link like a browser would; the redirect carries the operator key.
+    q = parse_qs(urlparse(httpx.get(url, follow_redirects=False).headers["location"]).query)
+    return q["session"][0], q["key"][0]
 
 
 async def main():

@@ -38,8 +38,13 @@ const sessions = new Map();
 
 // --- Auth ----------------------------------------------------------------
 // Two principals can touch a session:
-//   agent    = the caller that created it. If PILOT_API_KEY is set it must send X-API-Key.
-//   operator = the human holding the rescue link (Authorization: Bearer <rescue token>).
+//   agent    = the caller that created it. If PILOT_API_KEY is set it must send X-API-Key;
+//              without a key, only programs on this machine connecting directly count: not
+//              through a proxy or tunnel (they add forwarding headers), and not a web page
+//              that rebinds a domain to 127.0.0.1 (its Host header isn't localhost).
+//   operator = the human who opened the rescue link. Opening a valid (unexpired) link hands
+//              the rescue page the session's operator key (Authorization: Bearer <key>).
+//              The link itself never authorizes an API call, so it stops working at expiry.
 // Everyone else gets 404, so session IDs can't be probed.
 
 function safeEqual(a, b) {
@@ -48,11 +53,20 @@ function safeEqual(a, b) {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
-const isAgent = (req) => !API_KEY || safeEqual(req.headers["x-api-key"], API_KEY);
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+function isLocalDirect(req) {
+  const addr = req.socket.remoteAddress || "";
+  const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+  return (addr === "::1" || addr.startsWith("127.") || addr.startsWith("::ffff:127."))
+    && LOCAL_HOSTS.includes(host) && !req.headers["x-forwarded-for"] && !req.headers.forwarded;
+}
+const isAgent = (req) => API_KEY ? safeEqual(req.headers["x-api-key"], API_KEY) : isLocalDirect(req);
+const agentError = () => API_KEY ? "Missing or invalid X-API-Key"
+  : "PILOT_API_KEY is not set, so this server only accepts agents connecting directly to localhost. Set it to use Pilot from Docker, a proxy or another machine.";
 
 function isOperator(req, s) {
   const bearer = (req.headers.authorization || "").replace(/^Bearer /, "");
-  return safeEqual(bearer, s.rescueToken);
+  return safeEqual(bearer, s.operatorKey);
 }
 
 const isActive = (s) => s.status === "PAUSED_NEEDS_HUMAN";
@@ -180,12 +194,8 @@ const wss = new WebSocketServer({ server, path: "/ws" });
 
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url, "http://localhost");
-  const sessionId = url.searchParams.get("session");
-  const token = url.searchParams.get("token");
-
-  const data = verifyToken(token);
-  const s = sessions.get(sessionId);
-  if (!data || data.sessionId !== sessionId || !s || !s.watchers || !isActive(s) || !safeEqual(token, s.rescueToken)) {
+  const s = sessions.get(url.searchParams.get("session"));
+  if (!s || !s.watchers || !isActive(s) || !safeEqual(url.searchParams.get("key"), s.operatorKey)) {
     ws.close(4004, "Session not found");
     return;
   }
@@ -207,7 +217,7 @@ wss.on("connection", (ws, req) => {
 
 // Create a rescue: attach to the agent's browser, start streaming, return the link.
 app.post("/sessions", async (req, res) => {
-  if (!isAgent(req)) return res.status(401).json({ error: "Missing or invalid X-API-Key" });
+  if (!isAgent(req)) return res.status(401).json({ error: agentError() });
 
   const { cdp_url, context, target_url, viewport } = req.body || {};
   if (!cdp_url) {
@@ -247,7 +257,7 @@ app.post("/sessions", async (req, res) => {
       cdp: null,
       watchers: null,
       screencastActive: false,
-      rescueToken: token,
+      operatorKey: crypto.randomBytes(24).toString("hex"),
       viewport: await readViewport(page),
     };
     sessions.set(id, session);
@@ -377,7 +387,8 @@ app.get("/pilot/:token", (req, res) => {
   const data = verifyToken(req.params.token);
   if (!data) return res.status(403).send("This rescue link is invalid or has expired.");
   const s = sessions.get(data.sessionId);
-  const params = new URLSearchParams({ session: data.sessionId, token: req.params.token, context: s?.context || "" });
+  if (!s) return res.status(404).send("This rescue has already ended.");
+  const params = new URLSearchParams({ session: data.sessionId, key: s.operatorKey, context: s.context || "" });
   res.redirect(`/public/rescue.html?${params}`);
 });
 
@@ -411,11 +422,17 @@ reaper.unref();
 // --- Start ---------------------------------------------------------------
 
 if (require.main === module) {
+  // A non-local PUBLIC_URL means people elsewhere will use this server: that needs a key.
+  if (!API_KEY && !LOCAL_HOSTS.includes(new URL(PUBLIC_URL).hostname)) {
+    console.error(`PUBLIC_URL is ${PUBLIC_URL} but PILOT_API_KEY is not set, so anyone who reaches that address could start sessions.`);
+    console.error("Set PILOT_API_KEY to a long random string and pass it to the SDK as apiKey.");
+    process.exit(1);
+  }
   server.listen(PORT, () => {
     console.log(`Pilot ${version} listening on http://localhost:${PORT}`);
     console.log(`  rescue links: ${PUBLIC_URL}/pilot/...`);
     console.log(`  notifications: stdout${WEBHOOK_URL ? " + webhook" : ""}${TELEGRAM_BOT_TOKEN && TELEGRAM_CHAT_ID ? " + telegram" : ""}`);
-    if (!API_KEY) console.log("  PILOT_API_KEY not set: anyone who can reach this server can create sessions.");
+    if (!API_KEY) console.log("  PILOT_API_KEY not set: only programs on this machine, connecting to localhost directly, can start sessions.");
     if (!process.env.PILOT_SECRET) console.log("  PILOT_SECRET not set: rescue links stop working when the server restarts.");
   });
 }
