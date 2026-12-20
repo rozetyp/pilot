@@ -1,6 +1,6 @@
 # Pilot
 
-**When your browser automation gets stuck, send a link to a human.** They see the live page, click and type to fix it, press Done, and your script carries on in the same browser with everything they did still in place.
+**Human in the loop for AI browser agents.** When your Playwright, Puppeteer or Browser Use agent gets stuck on a login, a 2FA code or a CAPTCHA, Pilot sends a live link to someone on your team. They fix the page from their phone or laptop, press Done, and the agent carries on in the same browser with everything they did still in place.
 
 ```js
 const result = await pilot.rescue(page, "Log in with the ops account and approve the 2FA prompt");
@@ -118,15 +118,15 @@ Options: `cdpUrl`, `timeout` (ms, default 10 minutes), `poll` (ms, default 1000)
 
 The rescue page works on desktop and phone. It shows the page live, with the task at the top, and lets the person:
 
-- click, scroll, and Ctrl/Cmd/Shift-click
-- type straight into the page, or use the input bar (easier on a phone); Tab, Enter, Escape, Backspace, Delete, the arrow keys and paging keys are forwarded
+- click, scroll, and Ctrl/Shift-click (Cmd is sent as Ctrl)
+- type straight into the page with a keyboard (Tab, Enter, Escape, Backspace, Delete, the arrow keys, Home, End and paging keys are forwarded), or use the input bar on a phone, which types text
 - drag, for slider CAPTCHAs (the movement is eased with jitter so it looks human)
 - go to a URL with the navigation bar
 - press **Done**, or **Can't solve** with a note that is passed back to your script
 
 ## Getting the link to someone
 
-The link is always printed to the server log and, by the SDK, to your script's console. To send it further:
+The link is always printed to the server log and, unless you pass `quiet: true`, to your script's console. To send it further:
 
 | Where | How |
 |---|---|
@@ -143,7 +143,7 @@ All optional.
 | `PORT` | `3001` | Server port. |
 | `PUBLIC_URL` | `http://localhost:$PORT` | Base of the rescue links. Set it when the person opening the link isn't on the same machine. |
 | `PILOT_API_KEY` | none | If set, creating and reading sessions needs an `X-API-Key` header with this value. Set it whenever the server is reachable by anyone else. |
-| `PILOT_SECRET` | random per start | Signs rescue links. Set it so links survive a restart. |
+| `PILOT_SECRET` | random per start | Signs rescue links. Open rescues end at a restart either way, so you rarely need it. |
 | `PILOT_WEBHOOK_URL` | none | Where to POST each rescue link (Slack, Discord, or your own endpoint). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | none | Send each rescue link to a Telegram chat. |
 
@@ -151,10 +151,10 @@ To open links from a phone or from another network, put the server behind HTTPS 
 
 ## Security
 
-- **Rescue links** are HMAC-signed and expire after 10 minutes. Whoever holds the link can control that browser tab until they press Done, so send it only to people you'd trust with the session.
-- **Sessions are private.** Only the API key (if you set one) and the holder of that session's link can see or touch a session; everyone else gets 404.
-- **After Done, nobody can drive the browser.** Input, screenshots and the live stream are refused once a rescue is resolved.
-- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. If the server is exposed, set `PILOT_API_KEY` so strangers can't make it connect anywhere.
+- **Rescue links** are HMAC-signed and can be opened for 10 minutes. Once open, a link controls that tab until the person presses Done or "Can't solve", your agent gives up (the SDK's timeout closes the session), or the server drops the session after 30 minutes. A link isn't single-use or tied to a device, so send it to a private channel.
+- **Sessions are private.** Only the API key (if you set one) and the holder of that session's link can see or touch a session; to anyone else a session ID doesn't exist.
+- **After a rescue ends, the link can no longer drive or see the browser.** Input, screenshots and the live stream are refused; the link can still read the final status.
+- **Pilot can connect to any address it's given**, including private ones; that's what makes local browsers work. Set `PILOT_API_KEY` before the server is reachable from outside your machine, so strangers can't start sessions or make it connect anywhere.
 
 ## Limitations
 
