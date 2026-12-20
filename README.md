@@ -75,18 +75,22 @@ The same `cdpUrl` option works for anything else that speaks CDP: a cloud browse
 
 ### Browser Use (Python)
 
-[`browser_use_plugin.py`](browser_use_plugin.py) adds a `request_human_help` action that the agent calls by itself when it's stuck. The result tells the agent whether the human solved it, or their note if they couldn't. Tested with browser-use 0.13.
+[`browser_use_plugin.py`](browser_use_plugin.py) adds a `request_human_help` action that the agent calls by itself when it's stuck. The result tells the agent whether the human solved it, or their note if they couldn't. Tested with browser-use 1.0 and 0.13.
 
 ```python
-from browser_use import Agent, ChatOpenAI
+from browser_use import Agent, Browser, ChatOpenAI
 from browser_use_plugin import create_pilot_tools
 
+browser = Browser("chromium")
 agent = Agent(
     task="...",
     llm=ChatOpenAI(model="gpt-4.1-mini"),
-    tools=create_pilot_tools("http://localhost:3001"),
+    browser=browser,
+    tools=create_pilot_tools("http://localhost:3001", browser=browser),
 )
 ```
+
+This is browser-use 1.0: actions no longer receive the browser, so pass the same `Browser` to both. It works with `Browser("chromium")`, `Browser(cdp_url=...)` and cloud browsers, not `Browser("chrome")`. On 0.x, call `create_pilot_tools(url)` without `browser=` and set up the browser as before.
 
 LLMs often try CAPTCHAs and logins themselves before asking. [examples/browser_use_agent.py](examples/browser_use_agent.py) shows a system-prompt line that makes the agent hand over straight away.
 

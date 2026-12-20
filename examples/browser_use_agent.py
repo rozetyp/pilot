@@ -23,6 +23,7 @@ PILOT_URL = os.environ.get("PILOT_URL", "http://localhost:3001")
 
 
 async def main():
+    browser = Browser("chromium", headless=True)
     agent = Agent(
         task=(
             f"Open {PILOT_URL}/public/test.html and fill in the one-time code field. "
@@ -30,8 +31,8 @@ async def main():
             "then report what the field contains."
         ),
         llm=ChatOpenAI(model="gpt-4.1-mini"),
-        browser=Browser(headless=True),
-        tools=create_pilot_tools(PILOT_URL),
+        browser=browser,
+        tools=create_pilot_tools(PILOT_URL, browser=browser),  # browser-use 0.x: create_pilot_tools(PILOT_URL)
         # LLMs tend to try CAPTCHAs and logins themselves; say when to hand over.
         extend_system_message=(
             "If you hit a CAPTCHA, a login that needs credentials you don't have, a 2FA code, "
