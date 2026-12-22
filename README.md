@@ -186,11 +186,12 @@ curl -s -X DELETE localhost:3001/sessions/pilot_...
 ## What rescue() returns
 
 ```js
-{ solved: true, session_id, pilot_url }
-{ solved: false, error: "unsolvable", message: "need the SMS code" }   // the human pressed "Can't solve"
+{ solved: true, session_id, pilot_url, page_url }
+{ solved: false, error: "unsolvable", message: "need the SMS code", page_url }   // the human pressed "Can't solve"
+{ solved: false, error: "timeout", opened: false, page_url }                     // nobody opened the link
 ```
 
-`error` is one of `unsolvable`, `timeout`, `browser_died`, `session_lost`, `server_unreachable`, `no_cdp_endpoint`, `session_create_failed` or `unexpected`. `rescue()` never throws.
+`error` is one of `unsolvable`, `timeout`, `browser_died`, `session_lost`, `server_unreachable`, `no_cdp_endpoint`, `session_create_failed` or `unexpected`. `rescue()` never throws. `page_url` is where the page was when the rescue ended, so a failed run can be logged and picked up again; on `timeout`, `opened` says whether the rescue page was opened (`null` if the server doesn't report it).
 
 Options: `cdpUrl`, `timeout` (ms, default 10 minutes), `poll` (ms, default 1000), `onRescueUrl(url, context)` to send the link somewhere yourself, and `quiet` to stop it printing the link.
 

@@ -125,6 +125,7 @@ async function main() {
   const result = await pilot.rescue(page, "Tick the terms box and say hello", { quiet: true, timeout: 60_000, onRescueUrl: (u) => { operator(u).catch((e) => check("operator script", false, e.message)); } });
   await sleep(300);
   check("rescue() resolves solved", result.solved === true, JSON.stringify(result));
+  check("solved result carries the page URL", result.page_url === page.url(), result.page_url);
   check("text typed by the operator is in the agent's page", (await page.$eval('input[placeholder="Type something here..."]', (e) => e.value)) === "hello from the operator");
   check("session released after rescue()", (await fetch(`${BASE}/sessions/${result.session_id}`, { headers: KEY })).status === 404);
   check("webhook received the rescue link", webhookHits.some((h) => h.pilot_url === result.pilot_url && h.text.includes("Tick the terms box")));
@@ -134,14 +135,24 @@ async function main() {
     quiet: true, timeout: 20_000,
     onRescueUrl: async (u) => {
       const { sid, OP } = await openLink(u);
+      await page.evaluate(() => { location.hash = "moved"; }); // the page moves during the rescue
       await fetch(`${BASE}/sessions/${sid}/resume`, { method: "POST", headers: OP, body: JSON.stringify({ solved: false, message: "no credentials" }) });
     },
   });
   check("rescue() reports unsolvable with the operator's note", r2.error === "unsolvable" && r2.message === "no credentials", JSON.stringify(r2));
+  check("unsolvable result carries the page URL at the end", r2.page_url === page.url() && r2.page_url.endsWith("#moved"), r2.page_url);
 
   console.log("\nrescue: times out");
   const r3 = await pilot.rescue(page, "Nobody answers", { quiet: true, timeout: 1500, poll: 200 });
   check("rescue() returns timeout", r3.error === "timeout", JSON.stringify(r3));
+  check("timeout says nobody opened the link, and where the page was", r3.opened === false && r3.page_url === page.url() && r3.page_url.startsWith("http"), JSON.stringify(r3));
+  const r3b = await pilot.rescue(page, "Opened, never finished", { quiet: true, timeout: 3000, poll: 200, onRescueUrl: async (u) => {
+    const { sid, OP } = await openLink(u);
+    const ws = new (require("ws"))(`${BASE.replace("http", "ws")}/ws?session=${sid}&key=${OP.Authorization.slice(7)}`);
+    ws.on("error", () => {});
+    setTimeout(() => ws.close(), 2500);
+  } });
+  check("timeout says the link was opened when someone opened it", r3b.error === "timeout" && r3b.opened === true, JSON.stringify(r3b));
 
   console.log("\nrescue: http://host:port CDP address (the Playwright path)");
   // Same browser, addressed the way a --remote-debugging-port browser is.
@@ -155,7 +166,7 @@ async function main() {
   });
   check("rescue() works with an http:// CDP address and no Puppeteer page", r4.solved === true, JSON.stringify(r4));
   const r5 = await pilot.rescue({ url: () => "about:blank" }, "no endpoint", { quiet: true });
-  check("rescue() explains a missing CDP endpoint", r5.error === "no_cdp_endpoint" && /cdpUrl/.test(r5.detail));
+  check("rescue() explains a missing CDP endpoint", r5.error === "no_cdp_endpoint" && /cdpUrl/.test(r5.detail) && r5.page_url === "about:blank");
 
   await agentBrowser.close();
   await operatorBrowser.close();
