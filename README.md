@@ -77,6 +77,8 @@ The same `cdpUrl` option works for anything else that speaks CDP: a cloud browse
 
 [`browser_use_plugin.py`](browser_use_plugin.py) adds a `request_human_help` action that the agent calls by itself when it's stuck. The result tells the agent whether the human solved it, or their note if they couldn't. Tested with browser-use 1.0 and 0.13.
 
+It needs `pip install browser-use httpx`; run your script from this folder or copy the file next to it.
+
 ```python
 from browser_use import Agent, Browser, ChatOpenAI
 from browser_use_plugin import create_pilot_tools
@@ -193,7 +195,7 @@ curl -s -X DELETE localhost:3001/sessions/pilot_...
 
 `error` is one of `unsolvable`, `timeout`, `browser_died`, `session_lost`, `server_unreachable`, `no_cdp_endpoint`, `session_create_failed` or `unexpected`. `rescue()` never throws. `page_url` is where the page was when the rescue ended, so a failed run can be logged and picked up again; on `timeout`, `opened` says whether the rescue page was opened (`null` if the server doesn't report it).
 
-Options: `cdpUrl`, `timeout` (ms, default 10 minutes), `poll` (ms, default 1000), `onRescueUrl(url, context)` to send the link somewhere yourself, and `quiet` to stop it printing the link.
+Create the client with `require("./sdk")(url, { apiKey })`; `apiKey` is needed only when the server sets `PILOT_API_KEY`, or for the hosted version. Options for `rescue()`: `cdpUrl`, `timeout` (ms, default 10 minutes), `poll` (ms, default 1000), `onRescueUrl(url, context)` to send the link somewhere yourself, and `quiet` to stop it printing the link.
 
 ## What the person can do
 
@@ -259,14 +261,22 @@ Prefer not to run a server? We host Pilot at [pilotapp.dev](https://pilotapp.dev
 | Response times | Up to your team | We're a small crew, so not guaranteed, but we take each rescue as fast as we can |
 | Who runs the server | You | Pilot |
 
-The SDK and the Browser Use plugin work with both: point them at `https://pilotapp.dev` and pass your API key.
+The SDK and the Browser Use plugin work with both: point them at `https://pilotapp.dev` and pass your API key. To get a key, ask on [pilotapp.dev/hosted](https://pilotapp.dev/hosted).
+
+```js
+const pilot = require("./sdk")("https://pilotapp.dev", { apiKey: "pk_..." });
+```
+
+```python
+tools = create_pilot_tools("https://pilotapp.dev", api_key="pk_...", browser=browser)
+```
 
 ## API reference
 
 | Method | Path | Who can call | What it does |
 |---|---|---|---|
-| `POST` | `/sessions` | agent | Start a rescue: `{ cdp_url, context?, target_url?, viewport? }` returns `{ session_id, pilot_url, streaming, expires_in }` |
-| `GET` | `/sessions/:id` | agent or link holder | `{ status, context, message, viewport, actions, created_at, resolved_at }` |
+| `POST` | `/sessions` | agent | Start a rescue: `{ cdp_url, context?, target_url?, viewport? }` returns `{ session_id, pilot_url, page_url, streaming, expires_in }` |
+| `GET` | `/sessions/:id` | agent or link holder | `{ status, context, message, viewport, actions, opened, created_at, resolved_at }` |
 | `GET` | `/sessions/:id/screenshot` | agent, or link holder while open | One JPEG frame as base64 |
 | `POST` | `/sessions/:id/act` | link holder while open | One input action (below) |
 | `POST` | `/sessions/:id/resume` | link holder while open | Finish: `{ solved: true }` or `{ solved: false, message }` |
