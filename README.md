@@ -27,7 +27,7 @@ npm run demo
 
 The demo starts a Pilot server, opens a test page in a headless Chrome, and prints a rescue link. Open it, do what it asks, press **Done**, and the script prints what it now sees on the page.
 
-Needs Node 18+ and Google Chrome. If you don't have Chrome, run `npx puppeteer browsers install chrome` first (npm 11 skips that download by default).
+Needs Node 20+ and Google Chrome. If you don't have Chrome, run `npx puppeteer browsers install chrome` first (npm 11 skips that download by default).
 
 ## How it works
 
@@ -63,7 +63,7 @@ if (!result.solved) console.log(result.error, result.message);
 
 ### Playwright
 
-Playwright doesn't expose the CDP address, so launch Chromium with a debugging port and pass it in. Full example: [examples/playwright.js](examples/playwright.js).
+Playwright isn't installed by this repo: run `npm install playwright && npx playwright install chromium` first. Playwright doesn't expose the CDP address, so launch Chromium with a debugging port and pass it in. Full example: [examples/playwright.js](examples/playwright.js).
 
 ```js
 const browser = await chromium.launch({ args: ["--remote-debugging-port=9222"] });
